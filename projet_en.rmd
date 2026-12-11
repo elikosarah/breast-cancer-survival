@@ -1,0 +1,2941 @@
+---
+title: "Breast Cancer fr"
+author: "Eliko Sarah"
+date: "2025-11-23"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+fontsize: 11pt
+geometry: margin=2.5cm
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r,results='hide'}
+library(naniar)
+library(mice)
+library(ggplot2)
+library(dplyr)
+library(FSA)
+library(ggfortify)
+library(survival)
+library(survminer)
+library(caret)
+library(splines)
+library(glmnet)
+library(randomForestSRC) # Pour Random Forest sur survie
+library(riskRegression)
+```
+
+
+# Exploratory data analysis
+
+```{r}
+df <- read.delim(
+  file = "/Users/eliko/M2_survie/brca_metabric_clinical_data.tsv",
+  header = TRUE,
+  sep = "\t",
+  quote = "",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+```
+
+```{r}
+df$`Study ID` <- as.factor(df$`Study ID`)
+df$`Patient ID`<- as.factor(df$`Patient ID`)
+df$`Sample ID` <-  as.factor(df$`Sample ID`)
+df$`Type of Breast Surgery` <-as.factor(df$`Type of Breast Surgery`)
+df$`Cancer Type` <- as.factor(df$`Cancer Type`)
+df$`Cancer Type Detailed` <- as.factor(df$`Cancer Type Detailed`)
+df$Cellularity <- as.factor(df$Cellularity)
+df$Chemotherapy <- as.factor(df$Chemotherapy)
+df$`Pam50 + Claudin-low subtype` <- as.factor(df$`Pam50 + Claudin-low subtype`)
+df$Cohort <- as.factor(df$Cohort)
+df$`ER status measured by IHC` <- as.factor(df$`ER status measured by IHC` )
+df$`HER2 Status` <- as.factor(df$`HER2 Status`)
+df$`Neoplasm Histologic Grade` <- as.factor(df$`Neoplasm Histologic Grade`)
+df$`HER2 status measured by SNP6`<- as.factor(df$`HER2 status measured by SNP6`)
+df$`HER2 Status`<- as.factor(df$`HER2 Status`)
+df$`Tumor Other Histologic Subtype` <- as.factor(df$`Tumor Other Histologic Subtype`)
+df$`Hormone Therapy` <- as.factor(df$`Hormone Therapy`)
+df$`Inferred Menopausal State` <- as.factor(df$`Inferred Menopausal State`)
+df$`Integrative Cluster` <- as.factor(df$`Integrative Cluster`)
+df$`Primary Tumor Laterality` <- as.factor(df$`Primary Tumor Laterality`)
+df$`Oncotree Code` <- as.factor(df$`Oncotree Code`)
+df$`PR Status` <- as.factor(df$`PR Status`)
+df$`Radio Therapy` <- as.factor(df$`Radio Therapy`)
+df$`Sample ID` <- as.factor(df$`Sample ID`)
+df$Sex <- as.factor(df$Sex)
+df$`3-Gene classifier subtype`<- as.factor(df$`3-Gene classifier subtype`)
+df$`Tumor Stage` <- as.factor(df$`Tumor Stage`)
+df$`Patient's Vital Status` <- as.factor(df$`Patient's Vital Status`)
+df$`ER Status` <- as.factor(df$`ER Status`)
+df$`Sample Type` <- as.factor(df$`Sample Type`)
+df$`Patient's Vital Status`  <- as.factor(df$`Patient's Vital Status`)
+
+```
+
+
+```{r}
+names(df) <- gsub(" ", "_", names(df))
+
+df$Overall_Survival_Status <- as.factor(df$Overall_Survival_Status)
+df$Relapse_Free_Status<- as.factor(df$Relapse_Free_Status)
+```
+
+
+```{r,results='hide'}
+str(df)
+summary(df)
+```
+
+```{r}
+# Créer des catégories d'âge
+df$Age_group <- cut(
+  df$Age_at_Diagnosis,
+  breaks = c(0, 40, 50, 60, 70, 80, Inf),
+  labels = c("<40", "40-49", "50-59", "60-69", "70-79", "80+"),
+  right = FALSE
+)
+
+# Calcul des pourcentages
+age_pct <- df %>%
+  count(Age_group) %>%
+  mutate(pct = round(n / sum(n) * 100, 1))
+
+# Graphique en % 
+ggplot(age_pct, aes(x = Age_group, y = pct)) +
+  geom_col(fill = "#4C72B0", color = "white", width = 0.75) +
+  geom_text(aes(label = paste0(pct, "%")),
+            vjust = -0.5,
+            size = 4,
+            fontface = "bold") +
+  labs(
+    title = "Répartition de l'âge au diagnostic",
+    x = "Catégorie d'âge",
+    y = "Pourcentage (%)"
+  ) +
+  ylim(0, max(age_pct$pct) + 5) + 
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", size = 18, hjust = 0.5),
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(color = "grey20")
+  )
+
+summary(df$Age_at_Diagnosis)
+```
+
+
+```{r}
+summary(df$Inferred_Menopausal_State)
+prop.table(summary(df$Inferred_Menopausal_State)) * 100
+```
+
+```{r}
+ggplot(df, aes(x = Cancer_Type_Detailed)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition des types de cancer",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+summary(df$Cancer_Type_Detailed)
+```
+
+
+```{r}
+ggplot(df, aes(x = df$Type_of_Breast_Surgery)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition des types de cancer",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+summary(df$Type_of_Breast_Surgery)
+prop.table(summary(df$Type_of_Breast_Surgery)) * 100
+```
+
+
+```{r}
+ggplot(df, aes(x = df$Chemotherapy)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition Chemotherapy",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+summary(df$Chemotherapy)
+prop.table(summary(df$Chemotherapy)) * 100
+```
+
+```{r}
+ggplot(df, aes(x = df$Radio_Therapy)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition Radio_Therapy",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+summary(df$Radio_Therapy)
+prop.table(summary(df$Radio_Therapy)) * 100
+```
+
+```{r}
+ggplot(df, aes(x = df$Hormone_Therapy)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition Hormone_Therapy",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+
+summary(df$Hormone_Therapy)
+prop.table(summary(df$Hormone_Therapy)) * 100
+```
+
+```{r}
+ggplot(df, aes(x = df$Tumor_Stage)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition Tumor_Stage",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+summary(df$Tumor_Stage)
+prop.table(summary(df$Tumor_Stage)) * 100
+```
+
+
+```{r}
+# Créer des intervalles pour la taille de la tumeur (en mm)
+breaks <- seq(0, max(df$Tumor_Size, na.rm = TRUE) + 10, by = 10)
+
+df$Tumor_Size_group <- cut(
+  df$Tumor_Size,
+  breaks = breaks,
+  right = FALSE
+)
+
+# Graphique en pourcentage
+ggplot(df, aes(x = Tumor_Size_group)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "steelblue", color = "white") +
+  labs(
+    title = "Distribution de la taille des tumeurs",
+    x = "Taille de la tumeur (mm)",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+summary(df$Tumor_Size_group)
+prop.table(summary(df$Tumor_Size_group)) * 100
+```
+
+```{r}
+# Créer des intervalles pour les ganglions lymphatiques positifs
+breaks_ln <- seq(0, max(df$Lymph_nodes_examined_positive, na.rm = TRUE) + 1, by = 1)
+
+df$Lymph_nodes_group <- cut(
+  df$Lymph_nodes_examined_positive,
+  breaks = breaks_ln,
+  right = FALSE
+)
+
+# Graphique en pourcentage
+ggplot(df, aes(x = Lymph_nodes_group)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "tomato", color = "white") +
+  labs(
+    title = "Distribution des ganglions lymphatiques positifs",
+    x = "Nombre de ganglions positifs",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+summary(df$Lymph_nodes_examined_positive)
+summary(df$Lymph_nodes_group)
+```
+
+```{r}
+ggplot(df, aes(x = df$Tumor_Other_Histologic_Subtype)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition Tumor_Stage",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+summary(df$Tumor_Other_Histologic_Subtype)
+#prop.table(summary(df$Tumor_Other_Histologic_Subtype)) * 100
+```
+
+```{r}
+ggplot(df, aes(x = df$Neoplasm_Histologic_Grade)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Répartition Neoplasm_Histologic_Grade",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # Pour lire les labels
+  )
+
+summary(df$Neoplasm_Histologic_Grade)
+prop.table(summary(df$Neoplasm_Histologic_Grade)) * 100
+```
+
+
+
+
+
+## Correlation and dependence
+
+Chi-square Test of Independence
+The chi-square test is used to assess whether there is a dependence between two categorical variables.
+Null hypothesis (H₀):
+The two variables are independent, meaning there is no association between them in the population.
+Alternative hypothesis (H₁):
+The two variables are associated, meaning the distribution of one variable depends on the other.
+Assumptions / Conditions for use:
+Each category should contain at least 5 observations for the test to be valid.
+If this condition is not met, it is preferable to use Fisher’s exact test.
+Interpretation:
+If the p-value < 0.05 → reject H₀ → there is a significant association between the two variables.
+If the p-value ≥ 0.05 → do not reject H₀ → no significant association is detected.
+
+```{r}
+table(df$Chemotherapy,df$Radio_Therapy)
+table_test <- table(df$Chemotherapy, df$Radio_Therapy)
+chisq.test(table_test)
+
+table(df$Chemotherapy,df$Hormone_Therapy)
+table_test <- table(df$Chemotherapy, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table(df$Radio_Therapy,df$Hormone_Therapy)
+table_test <- table(df$Radio_Therapy, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table_test <- table(df$ER_status_measured_by_IHC, df$Hormone_Therapy)
+chisq.test(table_test)
+table_test <- table(df$PR_Status, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table_test <- table(df$ER_Status, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table_test <- table(df$`3-Gene_classifier_subtype`, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table_test <- table(df$HER2_status_measured_by_SNP6, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table_test <- table(df$HER2_Status, df$Hormone_Therapy)
+chisq.test(table_test)
+
+table_test <- table(df$Neoplasm_Histologic_Grade, df$Hormone_Therapy)
+chisq.test(table_test)
+```
+
+In our dataset, several types of breast cancer treatments are represented.
+They mainly fall into two categories: medical treatments and surgical treatments.
+Medical treatments:
+
+-Chemotherapy: A systemic treatment using drugs to destroy cancer cells throughout the body. It is used when the tumor is aggressive or has a high risk of recurrence.
+-Radiotherapy: A local treatment using radiation to eliminate cancer cells in a specific area of the breast. Unlike chemotherapy, it only acts on the treated region.
+-Hormonal therapy: Used when the tumor expresses hormone receptors (ER+ or PR+). It reduces or blocks the action of hormones to limit tumor growth.
+
+Surgical treatments:
+-Breast-conserving surgery: Surgery that removes only the tumor and a small margin of surrounding tissue, while preserving the rest of the breast.
+-Mastectomy: Complete removal of the breast. This procedure is chosen when the tumor is too large, multifocal, or when breast conservation is not possible.
+
+In our cohort, the proportion of patients who received radiotherapy is almost equal to those who did not receive it. For chemotherapy, more than half of the patients underwent this treatment, while for hormonal therapy, the proportion of treated patients is similar to that of untreated patients. One may wonder whether there is a dependency between these treatments. The chi-square test shows a significant association for all three types of treatment. Furthermore, when examining the relationship between hormonal therapy and genetic variables, a notable dependence is observed with most hormone receptors, except for HER2_status_measured_by_SNP6, for which no significant association is detected.
+
+
+```{r}
+# Créer des catégories pour Mutation_Count
+df$Mutation_group <- cut(
+  df$Mutation_Count,
+  breaks = c(-1, 0, 5, 10, 20, 50, 100, max(df$Mutation_Count, na.rm = TRUE)),
+  labels = c("0", "1-5", "6-10", "11-20", "21-50", "51-100", "100+"),
+  right = TRUE
+)
+
+# Graphique en pourcentage
+ggplot(df, aes(x = Mutation_group)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "steelblue", color = "white") +
+  labs(
+    title = "Répartition de Mutation_Count",
+    x = "Nombre de mutations",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+```{r}
+# Graphique en pourcentage
+ggplot(df, aes(x = df$`TMB_(nonsynonymous)`)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "steelblue", color = "white") +
+  labs(
+    title = "Répartition de TMB_(nonsynonymous)",
+    x = "Nombre de mutations",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+```{r}
+summary(df$`Patient's_Vital_Status`)
+prop.table(summary(df$`Patient's_Vital_Status`)) * 100
+```
+
+
+
+
+
+To determine the correlation between two quantitative variables, the Pearson test allows us to measure the strength and direction of a linear relationship between two continuous variables.
+
+```{r}
+# Scatter plot
+ggplot(df, aes(x = Tumor_Size, y = Lymph_nodes_examined_positive)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  labs(
+    title = "Association between tumor size and the number of affected lymph nodes",
+    x = "Tumor size",
+    y = "Lymph_nodes_examined_positive"
+  ) +
+  theme_minimal()
+
+# Test de corrélation
+cor_pearson <- cor.test(df$Tumor_Size, df$Lymph_nodes_examined_positive, method = "pearson")
+cor_pearson
+
+```
+
+
+```{r}
+# Scatter plot
+ggplot(df, aes(x = Age_at_Diagnosis, y = Lymph_nodes_examined_positive)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  labs(
+    title = "Association between Age_at_Diagnosis and the number of affected lymph nodes",
+    x = "Age_at_Diagnosis",
+    y = "Lymph_nodes_examined_positive"
+  ) +
+  theme_minimal()
+
+# Test de corrélation
+cor_pearson <- cor.test(df$Age_at_Diagnosis, df$Lymph_nodes_examined_positive, method = "pearson")
+cor_pearson
+
+```
+
+```{r}
+# Scatter plot
+ggplot(df, aes(x = Age_at_Diagnosis, y = Tumor_Size)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  labs(
+    title = "Association between Age_at_Diagnosis and the Tumor_Size",
+    x = "Age_at_Diagnosis",
+    y = "Tumor_Size"
+  ) +
+  theme_minimal()
+
+# Test de corrélation
+cor_pearson <- cor.test(df$Age_at_Diagnosis, df$Tumor_Size, method = "pearson")
+cor_pearson
+
+```
+
+```{r}
+# Scatter plot
+ggplot(df, aes(x = Lymph_nodes_examined_positive, y = Tumor_Size)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  labs(
+    title = "Association between Lymph_nodes_examined_positive and the Tumor_Size",
+    x = "Lymph_nodes_examined_positive",
+    y = "Tumor_Size"
+  ) +
+  theme_minimal()
+
+# Test de corrélation
+cor_pearson <- cor.test(df$Lymph_nodes_examined_positive, df$Tumor_Size, method = "pearson")
+cor_pearson
+
+```
+
+```{r}
+# Scatter plot
+ggplot(df, aes(x = Nottingham_prognostic_index, y = Tumor_Size)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  labs(
+    title = "Association between Lymph_nodes_examined_positive and the Tumor_Size",
+    x = "Lymph_nodes_examined_positive",
+    y = "Tumor_Size"
+  ) +
+  theme_minimal()
+
+# Test de corrélation
+cor_pearson <- cor.test(df$Nottingham_prognostic_index, df$Tumor_Size, method = "pearson")
+cor_pearson
+
+```
+
+
+
+```{r}
+# Scatter plot
+ggplot(df, aes(x = Nottingham_prognostic_index, y = Lymph_nodes_examined_positive)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  labs(
+    title = "Association between Nottingham_prognostic_index and the Lymph_nodes_examined_positive",
+    x = "Nottingham_prognostic_index",
+    y = "Lymph_nodes_examined_positive"
+  ) +
+  theme_minimal()
+
+# Test de corrélation
+cor_pearson <- cor.test(df$Nottingham_prognostic_index, df$Lymph_nodes_examined_positive, method = "pearson")
+cor_pearson
+
+```
+
+
+
+In most cases, there is no linear correlation between the variables. However, for Nottingham_prognostic_index and Tumor_Size, a non-linear correlation is observed. Our dataset provides information on the type of cancer in patients. The most common type is Ductal/NST, originating from the milk ducts. The variable Neoplasm_Histologic_Grade indicates the aggressiveness of the tumor, and the most frequent grade in our cohort is grade 3. The average tumor size is approximately 26 mm.
+One may wonder whether the level of cancer aggressiveness influences the type of treatment administered. The chi-square test performed for this question yields a p-value greater than 5%, meaning we do not reject the null hypothesis (H₀): there is no significant dependence between histologic grade and treatment.
+We can also investigate the relationship between tumor size and the number of affected lymph nodes. The observed correlation coefficient is around 0.2, indicating a positive but weak correlation.
+
+
+
+To assess the dependence between a quantitative variable and a categorical variable, ANOVA can be used if the model residuals follow a normal distribution. Otherwise, it is recommended to use a non-parametric test, such as the Kruskal-Wallis test (test post-hoc dunn-bonferroni).
+
+
+```{r}
+
+# Visualisation
+ggplot(df, aes(x = Type_of_Breast_Surgery, y = Tumor_Size, fill = Type_of_Breast_Surgery)) +
+  geom_boxplot() +
+  labs(title = "Tumor Size selon le type de chirurgie", x = "Type of Breast Surgery", y = "Tumor Size (mm)") +
+  theme_minimal()
+
+# Si residus normales, utiliser ANOVA
+#anova_result <- aov(Lymph_nodes_examined_positive ~ Tumor_Stage, data = df)
+#summary(anova_result)
+
+# Extraire les résidus
+#residus <- residuals(anova_result)
+
+# Test de normalité de Shapiro-Wilk
+#shapiro.test(residus)
+
+# Visualisation avec un QQ-plot
+#qqnorm(residus)
+#qqline(residus, col = "red")
+
+# Si non normales, utiliser Kruskal-Wallis
+kruskal_result <- kruskal.test(Lymph_nodes_examined_positive ~ Tumor_Stage, data = df)
+kruskal_result
+
+
+```
+
+
+```{r}
+
+# Si non normales, utiliser Kruskal-Wallis
+kruskal_result <- kruskal.test(Tumor_Size ~ Type_of_Breast_Surgery, data = df)
+kruskal_result
+
+ggplot(df, aes(x = Type_of_Breast_Surgery, y = Tumor_Size , fill = Type_of_Breast_Surgery)) +
+  geom_boxplot() +
+  labs(title = "Lymph nodes examined positive selon Tumor Stage", x = "Tumor Stage", y = "Nombre de ganglions affectés") +
+  theme_minimal()
+
+
+```
+
+Finally, Kruskal-Wallis tests applied to continuous variables across categorical groups show that there are significant differences between some groups, confirming that certain tumor characteristics vary according to stage or grade.
+
+
+## Missing Data 
+
+```{r}
+# Visualiser les valeurs manquantes
+vis_miss(df)   
+
+```
+
+
+Here is a matrix highlighting the missing data in our dataset.
+Approximately **9% of the observations** have multiple missing values. Among these missing data, we find in particular:
+
+* **Overall_Survival_Status**: indicates whether the patient is still alive
+* **Overall_Survival_(Months)**: indicates the number of months until death
+
+The absence of this information makes it impossible to verify whether the individual started the study and died before all data were collected.
+Therefore, it is reasonable to assume that the missing data are **MAR (Missing At Random)**, meaning that their absence depends on other observed variables but not on their own values.
+
+To address this issue, we used the **multiple imputation method**. This approach involves:
+
+1. Creating **multiple copies of the dataset**
+2. Performing imputation on each of these copies
+3. Combining the results of the imputations to obtain a **single complete dataset**, taking into account the uncertainty related to the missing values
+
+This methodology is detailed in the following reference:
+[Morisot, 2015](https://theses.hal.science/tel-01408070v1/file/2015_MORISOT_archivage.pdf)
+
+
+```{r}
+cols_to_remove <- c("Patient_ID", "Sample_ID", "Study_ID","Cohort","Number_os_Samples_Per_Patient","Sex","Sample_Type","Mutation_group","Lymph_nodes_group","Tumor_Size_group","Age_group")
+df2 <- df[, sapply(df, function(x) length(unique(x[!is.na(x)])) > 1) & !(names(df) %in% cols_to_remove)]
+
+```
+
+
+```{r,results='hide'}
+# vecteur vide pour les méthodes
+meth <- make.method(df2)
+
+# Attribuer la méthode selon le type de variable
+for(col in names(df2)){
+  if(is.numeric(df2[[col]])){
+    meth[col] <- "pmm"
+  } else if(is.factor(df2[[col]]) & nlevels(df2[[col]]) == 2){
+    meth[col] <- "logreg"
+  } else if(is.factor(df2[[col]]) & nlevels(df2[[col]]) > 2){
+    meth[col] <- "polyreg"
+  } else {
+    meth[col] <- ""  # pour les colonnes qu'on ne veut pas imputer
+  }
+}
+
+imp <- mice(df2, m = 5, method = meth, maxit = 10, seed = 123)
+
+
+df_imputed <- complete(imp)
+colSums(is.na(df_imputed))
+
+
+```
+
+```{r}
+colSums(is.na(df_imputed))
+```
+
+
+# Survival function
+
+```{r}
+
+# Convertir d'abord en caractère pour éviter les problèmes de factor
+df_imputed$Overall_Survival_Status <- as.character(df_imputed$Overall_Survival_Status )
+
+df_imputed$Overall_Survival_Status [df_imputed$Overall_Survival_Status  == "0:LIVING"] <- 0
+df_imputed$Overall_Survival_Status [df_imputed$Overall_Survival_Status  == "1:DECEASED"] <- 1
+
+# convertir en numérique
+df_imputed$Overall_Survival_Status  <- as.numeric(df_imputed$Overall_Survival_Status )
+```
+
+
+```{r}
+# Convertir d'abord en caractère pour éviter les problèmes de factor
+df_imputed$Relapse_Free_Status <- as.character(df_imputed$Relapse_Free_Status  )
+
+df_imputed$Relapse_Free_Status  [df_imputed$Relapse_Free_Status   == "0:Not Recurred"] <- 0
+df_imputed$Relapse_Free_Status [df_imputed$Relapse_Free_Status   == "1:Recurred"] <- 1
+
+# convertir en numérique
+df_imputed$Relapse_Free_Status   <- as.numeric(df_imputed$Relapse_Free_Status  )
+```
+
+
+
+```{r}
+KM_fit <-  survfit(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~1)
+summary(KM_fit)
+
+autoplot(KM_fit)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Type_of_Breast_Surgery)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Type_of_Breast_Surgery
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Cancer_Type_Detailed)
+
+autoplot(km_treat, conf.int = FALSE)
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Cancer_Type_Detailed
+)
+
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Cancer_Type_Detailed,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Cellularity)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Cellularity
+)
+
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Cellularity,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Chemotherapy)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Chemotherapy
+)
+```
+
+```{r}
+df_imputed <- df_imputed %>%
+  rename(Pam50_Claudin = `Pam50_+_Claudin-low_subtype`)
+
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Pam50_Claudin )
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Pam50_Claudin 
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Pam50_Claudin,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$ER_status_measured_by_IHC)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$ER_status_measured_by_IHC
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$ER_Status)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$ER_Status
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Neoplasm_Histologic_Grade)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Neoplasm_Histologic_Grade
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Neoplasm_Histologic_Grade,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$HER2_status_measured_by_SNP6)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$HER2_status_measured_by_SNP6
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ HER2_status_measured_by_SNP6,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$HER2_Status)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$HER2_Status
+)
+
+
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Tumor_Other_Histologic_Subtype)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Tumor_Other_Histologic_Subtype
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Tumor_Other_Histologic_Subtype,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Hormone_Therapy)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Hormone_Therapy
+)
+
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Inferred_Menopausal_State)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Inferred_Menopausal_State
+)
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Integrative_Cluster)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Integrative_Cluster
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Integrative_Cluster,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Primary_Tumor_Laterality)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Primary_Tumor_Laterality
+)
+```
+
+
+
+```{r}
+df_imputed$Lymph_nodes_group <- cut(
+  df_imputed$Lymph_nodes_examined_positive,
+  breaks = c(-Inf, 0, 3, 9, Inf),
+  labels = c("0", "1–3", "4–9", "≥10")
+)
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Lymph_nodes_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Lymph_nodes_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Lymph_nodes_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+```{r}
+median_mut <- median(df_imputed$Mutation_Count, na.rm = TRUE)
+
+df_imputed$Mutation_group <- ifelse(df_imputed$Mutation_Count > median_mut,
+                                    "Mutation élevée",
+                                    "Mutation faible")
+
+df_imputed$Mutation_group <- factor(df_imputed$Mutation_group)
+
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Mutation_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Mutation_group
+)
+```
+
+```{r}
+df_imputed$NPI_group <- cut(
+  df_imputed$Nottingham_prognostic_index,
+  breaks = c(-Inf, 3.4, 5.4, Inf),
+  labels = c("Bon", "Intermédiaire", "Mauvais")
+)
+
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$NPI_group)
+
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$NPI_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ NPI_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Oncotree_Code)
+
+autoplot(km_treat, conf.int = FALSE)
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Oncotree_Code
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Oncotree_Code,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+
+```{r}
+
+# Convertir d'abord en caractère pour éviter les problèmes de factor
+df_imputed$PR_Status <- as.character(df_imputed$PR_Status )
+
+df_imputed$PR_Status [df_imputed$PR_Status  == "Negative"] <- 0
+df_imputed$PR_Status [df_imputed$PR_Status  == "Positive"] <- 1
+
+# convertir en numérique
+df_imputed$PR_Status <- as.factor(df_imputed$PR_Status)
+```
+
+
+```{r}
+table(df_imputed$PR_Status)
+
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$PR_Status)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$PR_Status
+)
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Radio_Therapy)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Radio_Therapy
+)
+
+```
+
+
+```{r}
+df_imputed <- df_imputed %>%
+  rename(Gene3_subtype = `3-Gene_classifier_subtype`)
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Gene3_subtype)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Gene3_subtype
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Gene3_subtype,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+df_imputed$TMB_group <- ifelse(df_imputed$`TMB_(nonsynonymous)` >= 10,
+                               "TMB élevé (≥10)",
+                               "TMB faible (<10)")
+
+df_imputed$TMB_group <- factor(df_imputed$TMB_group)
+
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$TMB_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$TMB_group
+)
+
+
+```
+
+```{r}
+df_imputed$Tumor_Size_group <- cut(
+  df_imputed$Tumor_Size,
+  breaks = c(0, 20, 50, Inf),   # exemple : <2 cm, 2–5 cm, >5 cm
+  labels = c("<2 cm", "2–5 cm", ">5 cm")
+)
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Tumor_Size_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le  ") +
+  xlab("Jours") +
+  ylab("Probabilité ") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Tumor_Size_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Tumor_Size_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Tumor_Stage)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon le traitement") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de ne pas rechuter") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Tumor_Stage
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Tumor_Stage,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+df_imputed$Age_group <- cut(
+  df_imputed$Age_at_Diagnosis,
+  breaks = c(0, 50, 65, Inf),
+  labels = c("<50", "50–65", ">65")
+)
+
+
+km_treat <- survfit(Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Age_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Overall_Survival_(Months)`, df_imputed$Overall_Survival_Status) ~ df_imputed$Age_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ Age_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+**1. Cancer type (Cancer_Type_Detailed)**
+Patients with **Invasive Breast Carcinoma** show significantly different survival compared to:
+
+* Carcinoma Breast
+* Breast Mixed Ductal and Lobular
+* Breast Invasive Ductal Carcinoma
+
+Depending on the cancer type, the probability of survival is higher for some groups.
+
+**2. Tumor characteristics**
+
+* **Cellularity**: Survival for tumors with high cellularity differs from tumors with low or medium cellularity.
+* **Pam50 + Claudin-low subtype**: Significant differences include:
+
+  * Her2 vs Claudin-low, Her2 vs LumA
+  * LumB vs Claudin-low, LumB vs LumA
+  * NC vs Basal, NC vs Claudin-low, NC vs Her2
+  * NC vs LumA, NC vs LumB
+  * Normal vs NC
+* **Neoplasm Histologic Grade**: Grade 3 differs significantly from grades 1 and 2.
+* **HER2 status (measured by SNP6 and immunohistochemistry)**: NEUTRAL vs GAIN, UNDEF vs GAIN, UNDEF vs LOSS, UNDEF vs NEUTRAL show significant differences.
+* **HER2_Status**: Positive vs Negative.
+* **Tumor_Other_Histologic_Subtype**: Tubular/Cribriform differs from Ductal/NST, Lobular, Metaplastic, Mixed, and Mucinous.
+* **3-Gene classifier subtype**: Significant differences between ER-/HER2-, ER+/HER2- High Prolif, ER+/HER2- Low Prolif, and HER2+.
+* **TMB (nonsynonymous)**: High TMB (≥10) vs Low TMB (<10).
+* **Tumor_Size**: 2–5 cm and >5 cm differ from <2 cm.
+* **Tumor_Stage**: Stages 2 and 3 differ from stage 0 or 1.
+
+**3. Patient- and treatment-related factors**
+
+* **Age**: Patients >65 years have lower survival than those <50 and 50–65 years.
+* **Hormone_Therapy**: Administration is associated with better survival.
+* **Radiotherapy**: Differences are observed depending on the treatment.
+* **Inferred_Menopausal_State**: Survival differs between pre- and postmenopausal patients.
+* **Integrative Cluster**: Clusters 1/5, 7/10, 10/8, 10/9, 10/others, 3/9, 3/others, 9/4ER+, 4ER+/others, 5/7, 5/8, 5/9, 5/others, 7/9, 8/9 show significant differences.
+* **Lymph_nodes_group**: ≥10 positive nodes differ from 0 or 1–3; 4–9 vs 0 is also significant.
+* **Mutation_group**: High mutation vs low mutation.
+* **NPI_group**: Prognostic progression between Good, Intermediate, and Poor.
+* **Oncotree_Code**: IDC, ILC, IMMC, MBC, and MDLC differ from some other groups, indicating prognostic diversity among molecular subtypes.
+
+**Conclusion**
+Survival analysis shows that several variables significantly influence overall survival:
+
+* **Tumor-related**: cancer type, grade, size, stage, TMB, molecular subtypes.
+* **Patient-/treatment-related**: age, menopausal status, hormone therapy, radiotherapy, NPI, lymph nodes.
+
+Pairwise post-hoc tests allow precise identification of **which groups show significant differences**, which is essential for prognostic stratification and personalized patient management.
+
+
+```{r}
+KM_fit <-  survfit(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~1)
+summary(KM_fit)
+
+autoplot(KM_fit)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Age_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Age_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Age_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Type_of_Breast_Surgery)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Type_of_Breast_Surgery
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Cancer_Type_Detailed)
+
+autoplot(km_treat, conf.int = FALSE) 
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Cancer_Type_Detailed
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Cellularity)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Cellularity
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Chemotherapy)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Chemotherapy
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Chemotherapy,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Pam50_Claudin)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Pam50_Claudin
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Pam50_Claudin,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$ER_status_measured_by_IHC)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$ER_status_measured_by_IHC
+)
+
+
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$ER_Status)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$ER_Status
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Neoplasm_Histologic_Grade)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Neoplasm_Histologic_Grade
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Neoplasm_Histologic_Grade,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$HER2_status_measured_by_SNP6)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$HER2_status_measured_by_SNP6
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ HER2_status_measured_by_SNP6,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$HER2_Status)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$HER2_Status
+)
+
+```
+
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Tumor_Other_Histologic_Subtype)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Tumor_Other_Histologic_Subtype
+)
+
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Hormone_Therapy)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Hormone_Therapy
+)
+
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Inferred_Menopausal_State)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Inferred_Menopausal_State
+)
+
+```
+
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Integrative_Cluster)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Integrative_Cluster
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Integrative_Cluster,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Primary_Tumor_Laterality)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Primary_Tumor_Laterality
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Lymph_nodes_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Lymph_nodes_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Lymph_nodes_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Mutation_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Mutation_group
+)
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$NPI_group)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$NPI_group
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ NPI_group,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Oncotree_Code)
+
+autoplot(km_treat, conf.int = FALSE) 
+
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Oncotree_Code
+)
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$PR_Status)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$PR_Status
+)
+```
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Radio_Therapy)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Radio_Therapy
+)
+
+
+```
+
+
+```{r}
+km_treat <- survfit(Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Gene3_subtype)
+
+autoplot(km_treat) +
+  ggtitle("Courbes de Kaplan-Meier selon l'age") +
+  xlab("Jours sans fumer") +
+  ylab("Probabilité de survir") +
+  theme_minimal()
+
+survdiff(
+  Surv(df_imputed$`Relapse_Free_Status_(Months)`, df_imputed$Relapse_Free_Status) ~ df_imputed$Gene3_subtype
+)
+
+# Test pairwise log-rank
+pairwise_survdiff(
+  Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ Gene3_subtype,
+  data = df_imputed,
+  p.adjust.method = "BH"   # ajuste les p-values pour comparaisons multiples
+)
+```
+
+
+**Relapse-Free Survival Analysis in Breast Cancer Patients**
+
+We studied relapse-free survival (RFS) of patients according to various clinical, histopathological, and molecular variables, using the **log-rank test** and **pairwise post-hoc comparisons** when the global test was significant.
+
+**1. Patient characteristics**
+
+* **Age_group**: Patients under 50 years show significantly different RFS compared to those aged 50–65 years (p = 0.020) and >65 years (p = 0.032). The difference between 50–65 years and >65 years is not significant (p = 0.558).
+* **Type_of_Breast_Surgery** and **Chemotherapy**: Some significant differences were observed between groups, indicating a treatment effect on RFS.
+* **Inferred_Menopausal_State**: Pre- and postmenopausal patients show differences in RFS.
+
+---
+
+**2. Tumor characteristics**
+
+* **Pam50 + Claudin-low subtype**: Several subtypes show significant differences:
+
+  * Basal vs Claudin-low (p = 0.024)
+  * Her2 vs Claudin-low (p = 3.1e-06) and vs LumA (p = 1.1e-10)
+  * LumB vs Claudin-low (p = 0.00010) and vs LumA (p = 5.7e-09)
+  * NC vs Claudin-low (p = 0.00093) and vs LumA (p = 1.8e-06)
+  * Normal vs Claudin-low (p = 0.01607) and vs LumA (p = 0.00191)
+
+* **Neoplasm Histologic Grade**: Grade 3 differs significantly from grades 1 and 2, confirming a poor prognosis associated with high-grade tumors.
+
+* **HER2 status (measured by SNP6 and immunohistochemistry)**: Significant differences observed between NEUTRAL, LOSS, GAIN, and UNDEF.
+
+* **HER2_Status** and **ER_Status / PR_Status**: Also influence RFS.
+
+* **Integrative Cluster**: Many clusters differ significantly from each other (e.g., 1/10, 3/10, 5/3, 7/5, 9/8), indicating that integrative profiles impact relapse risk.
+
+* **Lymph_nodes_group**: A high number of positive nodes is associated with lower RFS. For example, ≥10 positive nodes differ significantly from 0, 1–3, and 4–9.
+
+* **NPI_group**: Significant progression in prognosis between Good, Intermediate, and Poor groups.
+
+* **Gene3_subtype**: ER+/HER2- Low Prolif and HER2+ show different RFS in post-hoc comparisons compared to ER-/HER2- and ER+/HER2- High Prolif.
+
+---
+
+**3. General interpretation**
+
+* Older patients, high-grade tumors, number of positive lymph nodes, and certain molecular subtypes (Pam50, Gene3_subtype, Integrative Cluster) are associated with lower RFS.
+* Treatments such as surgery type and chemotherapy, as well as hormonal and menopausal status, also influence RFS.
+* Post-hoc comparisons allow identification of **which groups show significant differences**, which is essential for individualized prognosis and treatment planning.
+
+---
+
+**Conclusion:**
+Relapse-free survival analysis shows that several clinical, histopathological, and molecular variables determine the risk of relapse in breast cancer patients.
+
+
+# Modeling
+
+```{r}
+set.seed(123) 
+
+any(is.na(df_imputed))
+# Partition stratifiée
+trainIndex <- createDataPartition(df_imputed$Overall_Survival_Status, 
+                                  p = 0.75,       # 75 % pour l'entraînement
+                                  list = FALSE,   # retourne un vecteur d'indices
+                                  times = 1)      # une seule partition
+
+train_data <- df_imputed[trainIndex, ]
+test_data  <- df_imputed[-trainIndex, ]
+
+
+# Proportion de censure dans train
+prop.table(table(train_data$Overall_Survival_Status))
+
+# Proportion de censure dans test
+prop.table(table(test_data$Overall_Survival_Status))
+
+```
+
+
+```{r}
+# Convertir en caractère pour éviter le problème de factor
+train_data$Overall_Survival_Status <- as.character(train_data$Overall_Survival_Status)
+
+# Remplacer les niveaux par 0 et 1
+train_data$Overall_Survival_Status[train_data$Overall_Survival_Status == "0:LIVING"] <- 0
+train_data$Overall_Survival_Status[train_data$Overall_Survival_Status == "1:DECEASED"] <- 1
+
+# Convertir en numérique
+train_data$Overall_Survival_Status <- as.numeric(train_data$Overall_Survival_Status)
+
+```
+
+```{r}
+# Convertir en caractère pour éviter le problème de factor
+train_data$Relapse_Free_Status <- as.character(train_data$Relapse_Free_Status)
+
+# Remplacer les niveaux par 0 et 1
+train_data$Relapse_Free_Status[train_data$Relapse_Free_Status == "0:LIVING"] <- 0
+train_data$Relapse_Free_Status[train_data$Relapse_Free_Status == "1:DECEASED"] <- 1
+
+# Convertir en numérique
+train_data$Overall_Survival_Status <- as.numeric(train_data$Overall_Survival_Status)
+
+```
+
+```{r}
+cor(train_data[, c("Age_at_Diagnosis", "Tumor_Size", "Lymph_nodes_examined_positive")], use="complete.obs")
+```
+
+
+## Modèle de Cox linéaire basé sur les variables cliniques
+
+
+```{r}
+cox_formula <- Surv(train_data$`Overall_Survival_(Months)`, Overall_Survival_Status) ~
+  Age_at_Diagnosis +
+  Inferred_Menopausal_State +
+  Tumor_Stage + 
+  Tumor_Size +
+  Chemotherapy +
+  Radio_Therapy +
+  Hormone_Therapy +
+  Lymph_nodes_examined_positive 
+
+cox_model_linear <- coxph(cox_formula, data = train_data)
+
+summary(cox_model_linear)
+
+```
+
+
+
+```{r}
+#Test de Schoenfeld
+zph_test <- cox.zph(cox_model_linear)
+print(zph_test)
+#plot(zph_test)  
+```
+
+```{r}
+mart <- residuals(cox_model_linear, type = "martingale")
+
+
+plot(train_data$Age_at_Diagnosis, mart,
+     xlab="Age", ylab="Martingale residuals")
+lines(lowess(train_data$Age_at_Diagnosis, mart), col="red")
+
+
+mart <- residuals(cox_model_linear, type = "martingale")
+
+
+plot(train_data$Tumor_Size, mart,
+     xlab="Taille de la tumeur", ylab="Martingale residuals")
+lines(lowess(train_data$Tumor_Size, mart), col="red")
+
+
+mart <- residuals(cox_model_linear, type = "martingale")
+
+
+plot(train_data$Lymph_nodes_examined_positive, mart,
+     xlab="Lymph_nodes_examined_positive", ylab="Martingale residuals")
+lines(lowess(train_data$Lymph_nodes_examined_positive, mart), col="red")
+
+```
+
+
+The proportional hazards assumption was assessed using the Schoenfeld test (cox.zph). Most covariates show a significant p-value, indicating that their effects are not constant over time. The global test is also highly significant (p < 2×10⁻¹⁶), confirming that the linear Cox model violates the fundamental proportional hazards assumption.
+Inspection of residual plots shows that, for example, age and the number of positive lymph nodes, the curves are neither straight nor flat, illustrating the violation of the proportional hazards assumption.
+Given these violations, it is necessary to consider an alternative model incorporating non-linear relationships (using splines) or time-dependent effects to obtain a more appropriate and reliable risk modeling.
+
+
+```{r}
+#  modèle de Cox
+
+cox_formula_optimal <- 
+  Surv(train_data$`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 
+    pspline(Age_at_Diagnosis) +
+    pspline(Lymph_nodes_examined_positive) +
+    Tumor_Size +
+    Inferred_Menopausal_State +
+    Tumor_Stage + 
+    Chemotherapy +
+    Radio_Therapy +
+    HER2_status_measured_by_SNP6 +
+    Hormone_Therapy 
+
+   
+
+
+# Modèle Cox non linéaire (splines)
+cox_model_spline <- coxph(cox_formula_optimal ,
+  data = train_data
+)
+
+summary(cox_model_spline)
+
+termplot(cox_model_spline, se = TRUE, col.term = "red")
+#ggcoxzph(cox.zph(cox_model_spline))
+
+```
+
+```{r}
+#Test de Schoenfeld
+zph_test <- cox.zph(cox_model_spline)
+print(zph_test)
+```
+
+
+```{r}
+mart <- residuals(cox_model_spline, type = "martingale")
+
+
+plot(train_data$Lymph_nodes_examined_positive, mart,
+     xlab="Lymph_nodes_examined_positive", ylab="Martingale residuals")
+lines(lowess(train_data$Lymph_nodes_examined_positive, mart), col="red")
+
+plot(train_data$Tumor_Size, mart,
+     xlab="Taille de la tumeur", ylab="Martingale residuals")
+lines(lowess(train_data$Tumor_Size, mart), col="red")
+
+plot(train_data$Age_at_Diagnosis, mart,
+     xlab="Age_at_Diagnosis", ylab="Martingale residuals")
+lines(lowess(train_data$Age_at_Diagnosis, mart), col="red")
+```
+
+
+After introducing splines (`pspline`) for the continuous variables (**Age_at_Diagnosis, Lymph_nodes_examined_positive, and Tumor_Size**), the initially observed non-linearity issue was corrected. Martingale residuals indicate that the relationship between these continuous variables and the risk is now better modeled, and termplot curves confirm the flexibility provided by the splines.
+
+However, the Schoenfeld test shows that the **proportional hazards assumption** is still violated for several variables, including **Age_at_Diagnosis, Lymph_nodes_examined_positive, Tumor_Size, Inferred_Menopausal_State, Tumor_Stage, Chemotherapy, and Hormone_Therapy**. The global test is significant (p < 2e-16), indicating that some covariates have **time-dependent effects**.
+
+Consequently, although the Cox model with splines captures the non-linearity of continuous covariates, it does not resolve the issue of time-dependent effects. This suggests that, to better model risk, it may be necessary to use a **Cox model with time-dependent effects**, an **additive Aalen model**, or approaches such as **Random Survival Forests** or **survival boosting**, which are capable of handling complex temporal effects.
+
+
+```{r}
+# Définir la formule
+rsf_formula_os <- Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 
+  Age_at_Diagnosis +
+  Lymph_nodes_examined_positive +
+  Tumor_Size +
+  Inferred_Menopausal_State +
+  Tumor_Stage +
+  Chemotherapy +
+  Radio_Therapy +
+  Type_of_Breast_Surgery +
+  Cancer_Type_Detailed +
+  Cellularity +
+  ER_status_measured_by_IHC +
+  ER_Status +
+  Neoplasm_Histologic_Grade +
+  Tumor_Other_Histologic_Subtype +
+  Integrative_Cluster +
+  Primary_Tumor_Laterality +
+  Mutation_Count +
+  Nottingham_prognostic_index +
+  Oncotree_Code +
+  PR_Status +
+  Gene3_subtype +
+  `TMB_(nonsynonymous)` +
+  Pam50_Claudin +
+  Hormone_Therapy
+
+
+
+#train_data <- na.omit(train_data)
+#test_data  <- na.omit(test_data)
+
+rsf_model_os <- rfsrc(
+  rsf_formula_os,
+  data = train_data,
+  ntree = 1500,
+  nodesize = 10,
+  importance = TRUE
+)
+
+
+# Prédiction : vecteur de scores
+rsf_pred <- predict(rsf_model_os, newdata = test_data)$predicted
+
+# Score
+cindex <- Score(
+  list(RSF = rsf_pred),
+  formula = Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 1,
+  data = test_data,
+  type = "risk",
+  metrics = "AUC"
+)
+print(cindex)
+vimp(rsf_model_os)
+plot(vimp(rsf_model_os), main="Importance des variables RSF")
+
+
+#library(caret)
+
+k <- 5
+folds <- createFolds(train_clean$Overall_Survival_Status, k = k)
+
+cindex_list <- numeric(k)
+
+for(i in 1:k){
+  
+  test_idx  <- folds[[i]]
+  test_fold <- train_data[test_idx, ]
+  train_fold <- train_data[-test_idx, ]
+  
+  # Modèle
+  rsf_fold <- rfsrc(
+  rsf_formula_os,
+  data = train_fold,
+  ntree = 1500,
+  nodesize = 10,
+  importance = TRUE
+)
+  
+  
+  # Prédiction
+  pred_fold <-  predict(rsf_fold, newdata = test_fold)$predicted
+  
+ 
+  
+  # Score
+  cindex_fold <- Score(
+    list(RSF = pred_fold),
+    Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 1,
+    data = test_fold,
+    type = "risk",
+    metrics = "AUC"
+  ) 
+ print(cindex_fold)
+ 
+ 
+}
+
+cat("C-index moyen :", mean(cindex_fold), "\n")
+print(cindex_fold)
+mean(73.1,72.4,71.9,72.9,76.6)
+
+
+
+```
+
+
+```{r}
+library(randomForestSRC)
+library(survival)
+library(survAUC)   # pour C-index ou AUC
+
+# --- Définir la formule RSF ---
+rsf_formula_os <- Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 
+  Age_at_Diagnosis +
+  Lymph_nodes_examined_positive +
+  Tumor_Size +
+  Inferred_Menopausal_State +
+  Tumor_Stage +
+  Chemotherapy +
+  Radio_Therapy +
+  Type_of_Breast_Surgery +
+  Cancer_Type_Detailed +
+  Cellularity +
+  ER_status_measured_by_IHC +
+  ER_Status +
+  Neoplasm_Histologic_Grade +
+  Tumor_Other_Histologic_Subtype +
+  Integrative_Cluster +
+  Primary_Tumor_Laterality +
+  Mutation_Count +
+  Nottingham_prognostic_index +
+  Oncotree_Code +
+  PR_Status +
+  Gene3_subtype +
+  `TMB_(nonsynonymous)` +
+  Pam50_Claudin +
+  Hormone_Therapy
+
+# --- Sélection du nombre optimal d'arbres ---
+ntree_seq <- c( 300, 400, 500, 1000,1500, 2000,2500)
+oob_err <- numeric(length(ntree_seq))
+
+for(i in seq_along(ntree_seq)){
+  rsf <- rfsrc(rsf_formula_os, data = train_data,
+               ntree = ntree_seq[i],
+               nodesize = 5)  # taille initiale des feuilles
+  oob_err[i] <- rsf$err.rate[rsf$ntree]
+}
+
+# Visualiser
+plot(ntree_seq, oob_err, type = "b", pch = 19,
+     xlab = "Nombre d'arbres",
+     ylab = "Erreur OOB",
+     main = "Sélection du nombre optimal d'arbres")
+
+# --- Sélection de la taille minimale des feuilles ---
+nodesize_seq <- c(1, 5, 10, 15, 20)
+oob_err_nodesize <- numeric(length(nodesize_seq))
+
+# On fixe le meilleur ntree trouvé précédemment
+best_ntree <- ntree_seq[which.min(oob_err)]
+
+for(i in seq_along(nodesize_seq)){
+  rsf <- rfsrc(rsf_formula_os, data = train_data,
+               ntree = best_ntree,
+               nodesize = nodesize_seq[i])
+  oob_err_nodesize[i] <- rsf$err.rate[rsf$ntree]
+}
+
+# Visualiser
+plot(nodesize_seq, oob_err_nodesize, type = "b", pch = 19,
+     xlab = "Taille minimale des feuilles (nodesize)",
+     ylab = "Erreur OOB",
+     main = "Sélection de la taille optimale des feuilles")
+
+# --- Ajuster le modèle final avec les meilleurs paramètres ---
+best_nodesize <- nodesize_seq[which.min(oob_err_nodesize)]
+
+rsf_model_os <- rfsrc(rsf_formula_os, data = train_data,
+                      ntree = best_ntree,
+                      nodesize = best_nodesize,
+                      importance = TRUE)
+
+print(rsf_model_os)
+
+# --- Importance des variables ---
+vimp(rsf_model_os)
+
+# --- Prédiction sur le jeu test ---
+rsf_pred <- predict(rsf_model_os, newdata = test_clean)$predicted
+
+# --- Calcul C-index/AUC pour le modèle RSF ---
+library(riskRegression)
+
+cindex <- Score(
+  list(RSF = rsf_pred ),
+  formula = Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 1,
+  data = test_clean,
+  type = "risk",
+  metrics = "AUC"
+)
+print(cindex)
+
+```
+
+
+```{r}
+
+# --- Définir la formule RSF ---
+rsf_formula_os <- Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 
+  Age_at_Diagnosis +
+  Lymph_nodes_examined_positive +
+  Tumor_Size +
+  Inferred_Menopausal_State +
+  Tumor_Stage +
+  Chemotherapy +
+  Radio_Therapy +
+  Type_of_Breast_Surgery +
+  Cancer_Type_Detailed +
+  Cellularity +
+  ER_status_measured_by_IHC +
+  ER_Status +
+  Neoplasm_Histologic_Grade +
+  Tumor_Other_Histologic_Subtype +
+  Integrative_Cluster +
+  Primary_Tumor_Laterality +
+  Mutation_Count +
+  Nottingham_prognostic_index +
+  Oncotree_Code +
+  PR_Status +
+  Gene3_subtype +
+  `TMB_(nonsynonymous)` +
+  Pam50_Claudin +
+  Hormone_Therapy
+
+# --- Sélection du nombre optimal d'arbres ---
+ntree_seq <- c( 300, 400, 500, 1000,1500, 2000,2500)
+oob_err <- numeric(length(ntree_seq))
+
+for(i in seq_along(ntree_seq)){
+  rsf <- rfsrc(rsf_formula_os, data = train_data,
+               ntree = ntree_seq[i],
+               nodesize = 5)  # taille initiale des feuilles
+  oob_err[i] <- rsf$err.rate[rsf$ntree]
+}
+
+# Visualiser
+plot(ntree_seq, oob_err, type = "b", pch = 19,
+     xlab = "Nombre d'arbres",
+     ylab = "Erreur OOB",
+     main = "Sélection du nombre optimal d'arbres")
+
+# --- Sélection de la taille minimale des feuilles ---
+nodesize_seq <- c(1, 5, 10, 15, 20)
+oob_err_nodesize <- numeric(length(nodesize_seq))
+
+# On fixe le meilleur ntree trouvé précédemment
+best_ntree <- ntree_seq[which.min(oob_err)]
+
+for(i in seq_along(nodesize_seq)){
+  rsf <- rfsrc(rsf_formula_os, data = train_data,
+               ntree = best_ntree,
+               nodesize = nodesize_seq[i])
+  oob_err_nodesize[i] <- rsf$err.rate[rsf$ntree]
+}
+
+# Visualiser
+plot(nodesize_seq, oob_err_nodesize, type = "b", pch = 19,
+     xlab = "Taille minimale des feuilles (nodesize)",
+     ylab = "Erreur OOB",
+     main = "Sélection de la taille optimale des feuilles")
+
+# --- Ajuster le modèle final avec les meilleurs paramètres ---
+best_nodesize <- nodesize_seq[which.min(oob_err_nodesize)]
+
+rsf_model_os <- rfsrc(rsf_formula_os, data = train_data,
+                      ntree = best_ntree,
+                      nodesize = best_nodesize,
+                      importance = TRUE)
+
+
+
+k <- 5
+folds <- createFolds(train_clean$Overall_Survival_Status, k = k)
+
+
+cindex_list <- numeric(k)
+
+for(i in 1:k){
+  
+  test_idx  <- folds[[i]]
+  test_fold <- train_clean[test_idx, ]
+  train_fold <- train_clean[-test_idx, ]
+  
+  # Modèle
+  rsf_fold <- rfsrc(
+  rsf_formula_os,
+  data = train_fold,
+  ntree =  best_ntree,
+  nodesize = best_nodesize,
+  importance = TRUE
+)
+  
+  
+  # Prédiction
+  pred_fold <-  predict(rsf_fold, newdata = test_fold)$predicted
+  
+ 
+  
+  # Score
+  cindex_fold <- Score(
+    list(RSF = pred_fold),
+    Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 1,
+    data = test_fold,
+    type = "risk",
+    metrics = "AUC"
+  ) 
+ print(cindex_fold)
+ 
+ 
+}
+
+cat("C-index moyen :", mean(cindex_fold), "\n")
+print(cindex_fold)
+mean(71.3,71.3,75.1,74.5,76.9)
+```
+
+
+Using the optimal number of trees and leaves determined through k-fold cross-validation, we obtain a C-index of 0.71.
+
+
+```{r}
+library(gbm)
+
+gbm_formula <- Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 
+  Age_at_Diagnosis +
+  Lymph_nodes_examined_positive +
+  Tumor_Size +
+  Inferred_Menopausal_State +
+  Tumor_Stage +
+  Chemotherapy +
+  Radio_Therapy +
+  Type_of_Breast_Surgery +
+  Cancer_Type_Detailed +
+  Cellularity +
+  ER_status_measured_by_IHC +
+  ER_Status +
+  Neoplasm_Histologic_Grade +
+  Tumor_Other_Histologic_Subtype +
+  Integrative_Cluster +
+  Primary_Tumor_Laterality +
+  Mutation_Count +
+  Nottingham_prognostic_index +
+  Oncotree_Code +
+  PR_Status +
+  Gene3_subtype +
+  `TMB_(nonsynonymous)` +
+  Pam50_Claudin +
+  Hormone_Therapy
+
+set.seed(123)
+
+gbm_model <- gbm(
+  formula = gbm_formula,
+  data = train_data,
+  distribution = "coxph",        # distribution pour la survie (Cox PH)
+  n.trees = 1500,                 # nombre d'arbres
+  interaction.depth = 3,         # profondeur des arbres
+  shrinkage = 0.01,              # taux d'apprentissage
+  n.minobsinnode = 10,           # taille minimale des feuilles
+  cv.folds = 5,                  # validation croisée pour choisir n.trees optimal
+  verbose = TRUE
+)
+
+
+best_iter <- gbm.perf(gbm_model, method = "cv")  # basé sur la validation croisée
+print(best_iter)
+
+risk_scores <- predict(gbm_model, newdata = test_data, n.trees = best_iter, type = "link")
+
+cindex_gbm <- Score(
+  list(GBM = risk_scores),
+  formula = Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 1,
+  data = test_data,
+  type = "risk",
+  metrics = "AUC"
+)
+print(cindex_gbm)
+
+summary(gbm_model, n.trees = best_iter)
+
+
+```
+
+
+
+The predictive performance of the GBM model was evaluated on the test set using the C-index. The model achieves a C-index of **0.743**, with a 95% confidence interval ranging from **0.712 to 0.797**, indicating good discriminative ability. These results suggest that the GBM provides a robust and accurate estimation of mortality risk in breast cancer patients.
+
+The relative importance of the variables was estimated from the GBM model. The variables with the highest weight are **age at diagnosis**, the **Nottingham Prognostic Index**, **Pam50_Claudin**, the **inferred menopausal status**, and the **Integrative Cluster**, indicating that they contribute the most to risk prediction.
+
+Overall, the model shows that survival prediction relies primarily on a combination of **biological factors** (molecular subtypes, tumor characteristics) and **clinical factors** (age, tumor burden), which is consistent with the literature on breast cancer prognosis.
+
+```{r}
+set.seed(123) 
+
+any(is.na(df_imputed))
+# Partition stratifiée
+trainIndex <- createDataPartition(df_imputed$Relapse_Free_Status, 
+                                  p = 0.75,       # 75 % pour l'entraînement
+                                  list = FALSE,   # retourne un vecteur d'indices
+                                  times = 1)      # une seule partition
+
+train_data2 <- df_imputed[trainIndex, ]
+test_data2  <- df_imputed[-trainIndex, ]
+
+
+# Proportion de censure dans train
+prop.table(table(train_data2$Relapse_Free_Status))
+
+# Proportion de censure dans test
+prop.table(table(test_data2$Relapse_Free_Status))
+
+```
+
+
+```{r}
+
+
+gbm_formula2 <- Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ 
+  Age_at_Diagnosis +
+  Lymph_nodes_examined_positive +
+  Tumor_Size +
+#  Inferred_Menopausal_State +
+  Tumor_Stage +
+ # Chemotherapy +
+ # Radio_Therapy +
+ # Type_of_Breast_Surgery +
+ # Cancer_Type_Detailed +
+ # Cellularity +
+#  ER_status_measured_by_IHC +
+#  ER_Status +
+#  Neoplasm_Histologic_Grade +
+#  Tumor_Other_Histologic_Subtype +
+  Integrative_Cluster +
+ # Primary_Tumor_Laterality +
+  Mutation_Count +
+  Nottingham_prognostic_index +
+#  Oncotree_Code +
+#  PR_Status +
+#  Gene3_subtype +
+#  TMB_group+
+  Pam50_Claudin 
+ # Hormone_Therapy
+
+set.seed(123)
+
+gbm_model2 <- gbm(
+  formula = gbm_formula2,
+  data = train_data2,
+  distribution = "coxph",        # distribution pour la survie (Cox PH)
+  n.trees = 500,                 # nombre d'arbres
+  interaction.depth = 3,         # profondeur des arbres
+  shrinkage = 0.01,              # taux d'apprentissage
+  n.minobsinnode = 10,           # taille minimale des feuilles
+  cv.folds = 5,                  # validation croisée pour choisir n.trees optimal
+  verbose = TRUE
+)
+
+
+best_iter <- gbm.perf(gbm_model2, method = "cv")  # basé sur la validation croisée
+print(best_iter)
+
+risk_scores <- predict(gbm_model2, newdata = test_data2, n.trees = best_iter, type = "link")
+
+cindex_gbm2 <- Score(
+  list(GBM = risk_scores),
+  formula = Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 1,
+  data = test_data,
+  type = "risk",
+  metrics = "AUC"
+)
+print(cindex_gbm2)
+
+summary(gbm_model2, n.trees = best_iter)
+
+
+```
+
+
+
+#Example 
+
+```{r}
+patient_1 <- data.frame(
+  Age_at_Diagnosis = 45,
+  Type_of_Breast_Surgery = "BREAST CONSERVING",
+  Cancer_Type_Detailed = "Invasive Breast Carcinoma",
+  Cellularity = "High",
+  Chemotherapy = "NO",
+  Pam50_Claudin = "claudin-low",
+  ER_status_measured_by_IHC = "Negative",
+  ER_Status = "Positive",
+  Neoplasm_Histologic_Grade = 1,
+  HER2_status_measured_by_SNP6 = "NEUTRAL",
+  HER2_Status = "Positive",
+  Tumor_Other_Histologic_Subtype ="Ductal/NST",
+  Hormone_Therapy = "NO",
+  Inferred_Menopausal_State = "Pre",
+  Integrative_Cluster = "4ER+",
+  Primary_Tumor_Laterality = "Left",
+  Lymph_nodes_examined_positive = 1,
+  Mutation_Count = 3,
+  Nottingham_prognostic_index = 6,
+  Oncotree_Code = "BRCA",
+  PR_Status = "Positive",
+  Radio_Therapy = "NO",
+  Gene3_subtype = "HER2+",
+  TMB = 2,
+  Tumor_Size = 6,
+  Tumor_Stage = 1
+)
+
+cols_factor <- c(
+  "Type_of_Breast_Surgery",
+  "Cancer_Type_Detailed",
+  "Cellularity",
+  "Chemotherapy",
+  "Pam50_Claudin",
+  "ER_status_measured_by_IHC",
+  "ER_Status",
+  "HER2_status_measured_by_SNP6",
+  "HER2_Status",
+  "Tumor_Other_Histologic_Subtype",
+  "Hormone_Therapy",
+  "Inferred_Menopausal_State",
+  "Integrative_Cluster",
+  "Primary_Tumor_Laterality",
+  "Oncotree_Code",
+  "PR_Status",
+  "Radio_Therapy",
+  "Gene3_subtype"
+)
+
+patient_1[cols_factor] <- lapply(patient_1[cols_factor], factor)
+
+
+patient_2 <- data.frame(
+  Age_at_Diagnosis = 60,
+  Type_of_Breast_Surgery = "MASTECTOMY",
+  Cancer_Type_Detailed = "Breast Invasive Ductal Carcinoma",
+  Cellularity = "High",
+  Chemotherapy = "NO",
+  Pam50_Claudin = "LumB",
+  ER_status_measured_by_IHC = "Positive",
+  ER_Status = "Positive",
+  Neoplasm_Histologic_Grade = 3,
+  HER2_status_measured_by_SNP6 = "GAIN",
+  HER2_Status = "Negative",
+  Tumor_Other_Histologic_Subtype = "Ductal/NST",
+  Hormone_Therapy = "YES",
+  Inferred_Menopausal_State = "Post",
+  Integrative_Cluster = "10",
+  Primary_Tumor_Laterality = "Right",
+  Lymph_nodes_examined_positive = 15,
+  Mutation_Count = 5,
+  Nottingham_prognostic_index = 7,
+  Oncotree_Code = "MDLC",
+  PR_Status = "0",
+  Radio_Therapy = "YES",
+  Gene3_subtype = "Luminal",
+  TMB = 0,
+  Tumor_Size = 180,
+  Tumor_Stage = 4
+)
+
+patient_2[cols_factor] <- lapply(patient_2[cols_factor], factor)
+
+```
+
+
+
+
+```{r}
+library(gbm)
+
+# Liste des colonnes à conserver pour l'entraînement
+cols_to_keep <- c(
+  "Overall_Survival_(Months)",
+  "Overall_Survival_Status",
+  "Age_at_Diagnosis",
+  "Lymph_nodes_examined_positive",
+  "Tumor_Size",
+  "Inferred_Menopausal_State",
+  "Tumor_Stage",
+  "Chemotherapy",
+  "Radio_Therapy",
+  "Type_of_Breast_Surgery",
+  "Cancer_Type_Detailed",
+  "Cellularity",
+  "ER_status_measured_by_IHC",
+  "ER_Status",
+  "Neoplasm_Histologic_Grade",
+  "Tumor_Other_Histologic_Subtype",
+  "Integrative_Cluster",
+  "Primary_Tumor_Laterality",
+  "Mutation_Count",
+  "Nottingham_prognostic_index",
+  "Oncotree_Code",
+  "PR_Status",
+  "Gene3_subtype",
+  "TMB_(nonsynonymous)",
+  "Pam50_Claudin",
+  "Hormone_Therapy"
+)
+#cols_to_keep <- cols_to_keep[cols_to_keep %in% colnames(train_data)]
+
+# Créer le dataset réduit
+train_data_reduced <- train_data[, cols_to_keep]
+# Renommer la colonne TMB_(nonsynonymous) en TMB_nonsyn
+colnames(train_data_reduced)[colnames(train_data_reduced) == "TMB_(nonsynonymous)"] <- "TMB"
+
+# Vérifier
+names(train_data_reduced)
+
+
+# Vérification
+all(cols_to_keep[-c(1,2)] %in% names(train_data_reduced))  # TRUE si tout est présent
+
+gbm_formula <- Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ 
+  Age_at_Diagnosis +
+  Tumor_Size +
+  Inferred_Menopausal_State +
+  Tumor_Stage +
+  Neoplasm_Histologic_Grade +
+  Integrative_Cluster +
+  Nottingham_prognostic_index 
+
+
+gbm_model <- gbm(
+  formula = gbm_formula,
+  data = train_data_reduced,
+  distribution = "coxph",        # distribution pour la survie (Cox PH)
+  n.trees = 1500,                 # nombre d'arbres
+  interaction.depth = 3,         # profondeur des arbres
+  shrinkage = 0.01,              # taux d'apprentissage
+  n.minobsinnode = 10,           # taille minimale des feuilles
+  cv.folds = 5,                  # validation croisée pour choisir n.trees optimal
+  verbose = TRUE
+)
+
+```
+
+
+
+```{r}
+str(patient_1)   
+
+# Exemple : fonction de survie pour patient_1
+
+# 1. Score de risque pour tout le dataset d'entraînement
+risk_train <- predict(gbm_model, newdata = train_data_reduced, n.trees = gbm_model$n.trees, type = "link")
+
+# 2. Ajuster un modèle de Cox classique sur les scores de risque pour obtenir baseline hazard
+cox_base <- coxph(Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ risk_train, data = train_data_reduced)
+
+# 3. Obtenir la fonction de survie de base
+base_surv <- survfit(cox_base, newdata = data.frame(risk_train = 0))  # baseline hazard
+
+# 4. Score de risque pour le patient
+risk_patient1 <- predict(gbm_model, newdata = patient_1, n.trees = gbm_model$n.trees, type = "link")
+
+# 5. Fonction de survie pour le patient : S(t | X) = S0(t)^exp(risk)
+surv_patient1 <- base_surv$surv^exp(risk_patient1)
+
+# 6. Survie au-delà de 12 ans (144 mois)
+time_idx <- which.min(abs(base_surv$time - 144))
+surv_12y <- surv_patient1[time_idx]
+surv_12y
+
+```
+
+```{r}
+# Exemple : fonction de survie pour patient_2
+
+# 1. Score de risque pour tout le dataset d'entraînement
+risk_train <- predict(gbm_model, newdata = train_data_reduced, n.trees = gbm_model$n.trees, type = "link")
+
+# 2. Ajuster un modèle de Cox classique sur les scores de risque pour obtenir baseline hazard
+cox_base <- coxph(Surv(`Overall_Survival_(Months)`, Overall_Survival_Status) ~ risk_train, data = train_data_reduced)
+
+# 3. Obtenir la fonction de survie de base
+base_surv <- survfit(cox_base, newdata = data.frame(risk_train = 0))  # baseline hazard
+
+# 4. Score de risque pour le patient
+risk_patient2 <- predict(gbm_model, newdata = patient_2, n.trees = gbm_model$n.trees, type = "link")
+
+# 5. Fonction de survie pour le patient : S(t | X) = S0(t)^exp(risk)
+surv_patient2 <- base_surv$surv^exp(risk_patient2)
+
+# 6. Survie au-delà de 12 ans (144 mois)
+time_idx <- which.min(abs(base_surv$time - 144))
+surv_12y <- surv_patient2[time_idx]
+surv_12y
+
+```
+
+```{r}
+# Temps déjà vécu depuis le diagnostic (7 ans = 84 mois)
+t0 <- 84
+
+# Durée supplémentaire  (5 ans = 60 mois)
+delta <- 60
+
+t_final <- t0 + delta
+
+# Indices 
+idx_t0 <- which.min(abs(base_surv$time - t0))
+idx_tfinal <- which.min(abs(base_surv$time - t_final))
+
+# Probabilité de survie conditionnelle : S(t_final | t0) = S(t_final)^exp(risk) / S(t0)^exp(risk)
+surv_cond <- (base_surv$surv[idx_tfinal]^exp(risk_patient1)) / 
+             (base_surv$surv[idx_t0]^exp(risk_patient1))
+
+surv_cond
+
+```
+
+```{r}
+# Temps déjà vécu depuis le diagnostic (7 ans = 84 mois)
+t0 <- 84
+
+# Durée supplémentaire souhaitée (5 ans = 60 mois)
+delta <- 60
+
+# Temps final
+t_final <- t0 + delta
+
+# Indices correspondants dans base_surv$time
+idx_t0 <- which.min(abs(base_surv$time - t0))
+idx_tfinal <- which.min(abs(base_surv$time - t_final))
+
+# Probabilité de survie conditionnelle : S(t_final | t0) = S(t_final)^exp(risk) / S(t0)^exp(risk)
+surv_cond <- (base_surv$surv[idx_tfinal]^exp(risk_patient2)) / 
+             (base_surv$surv[idx_t0]^exp(risk_patient2))
+
+surv_cond
+
+```
+
+
+
+```{r}
+
+# Liste des colonnes à conserver pour l'entraînement
+cols_to_keep2 <- c(
+  "Relapse_Free_Status_(Months)",
+  "Relapse_Free_Status",
+  "Age_at_Diagnosis",
+  "Lymph_nodes_examined_positive",
+  "Tumor_Size",
+  "Inferred_Menopausal_State",
+  "Tumor_Stage",
+  "Chemotherapy",
+  "Radio_Therapy",
+  "Type_of_Breast_Surgery",
+  "Cancer_Type_Detailed",
+  "Cellularity",
+  "ER_status_measured_by_IHC",
+  "ER_Status",
+  "Neoplasm_Histologic_Grade",
+  "Tumor_Other_Histologic_Subtype",
+  "Integrative_Cluster",
+  "Primary_Tumor_Laterality",
+  "Mutation_Count",
+  "Nottingham_prognostic_index",
+  "Oncotree_Code",
+  "PR_Status",
+  "Gene3_subtype",
+  "TMB",
+  "Pam50_Claudin",
+  "Hormone_Therapy"
+)
+
+colnames(train_data2)[colnames(train_data2) == "TMB_(nonsynonymous)"] <- "TMB"
+# Créer le dataset réduit
+train_data2_reduced <- train_data2[, cols_to_keep2]
+
+colnames(train_data2_reduced)[colnames(train_data2_reduced) == "TMB_(nonsynonymous)"] <- "TMB"
+
+
+# Vérification
+all(cols_to_keep[-c(1,2)] %in% names(train_data2_reduced))  # TRUE si tout est présent
+
+gbm_formula2 <- Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ 
+  Age_at_Diagnosis +
+  Lymph_nodes_examined_positive +
+  Tumor_Size +
+  Inferred_Menopausal_State +
+  Tumor_Stage +
+  Chemotherapy +
+  Radio_Therapy +
+  Type_of_Breast_Surgery +
+  Cancer_Type_Detailed +
+  Cellularity +
+  ER_status_measured_by_IHC +
+  ER_Status +
+  Neoplasm_Histologic_Grade +
+  Tumor_Other_Histologic_Subtype +
+  Integrative_Cluster +
+  Primary_Tumor_Laterality +
+  Mutation_Count +
+  Nottingham_prognostic_index +
+  Oncotree_Code +
+  PR_Status +
+  Gene3_subtype +
+  TMB +
+  Pam50_Claudin +
+  Hormone_Therapy
+
+gbm_model2 <- gbm(
+  formula = gbm_formula2,
+  data = train_data2_reduced,
+  distribution = "coxph",        # distribution pour la survie (Cox PH)
+  n.trees = 1500,                 # nombre d'arbres
+  interaction.depth = 3,         # profondeur des arbres
+  shrinkage = 0.01,              # taux d'apprentissage
+  n.minobsinnode = 10,           # taille minimale des feuilles
+  cv.folds = 5,                  # validation croisée pour choisir n.trees optimal
+  verbose = TRUE
+)
+
+```
+
+```{r}
+# Exemple : fonction de survie pour patient_1 rechute 
+
+# 1. Score de risque pour tout le dataset d'entraînement
+risk_train2 <- predict(gbm_model2, newdata = train_data2_reduced, n.trees = gbm_model2$n.trees, type = "link")
+
+# 2. Ajuster un modèle de Cox classique sur les scores de risque pour obtenir baseline hazard
+cox_base2 <- coxph(Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ risk_train2, data = train_data2_reduced)
+
+# 3. Obtenir la fonction de survie de base
+base_surv2 <- survfit(cox_base2, newdata = data.frame(risk_train2 = 0))  # baseline hazard
+
+# 4. Score de risque pour le patient
+risk_patient2 <- predict(gbm_model2, newdata = patient_2, n.trees = gbm_model2$n.trees, type = "link")
+
+# 5. Fonction de survie pour le patient : S(t | X) = S0(t)^exp(risk)
+surv_patient2 <- base_surv2$surv^exp(risk_patient2)
+
+# 6. Survie au-delà de 12 ans (144 mois)
+time_idx2 <- which.min(abs(base_surv2$time - 144))
+surv2_12y <- surv_patient1[time_idx2]
+surv2_12y
+
+```
+
+```{r}
+# Exemple : fonction de survie pour patient_2
+
+# 1. Score de risque pour tout le dataset d'entraînement
+risk_train3 <- predict(gbm_model2, newdata = train_data2_reduced, n.trees = gbm_model2$n.trees, type = "link")
+
+# 2. Ajuster un modèle de Cox classique sur les scores de risque pour obtenir baseline hazard
+cox_base3 <- coxph(Surv(`Relapse_Free_Status_(Months)`, Relapse_Free_Status) ~ risk_train3, data = train_data2_reduced)
+
+# 3. Obtenir la fonction de survie de base
+base_surv3 <- survfit(cox_base3, newdata = data.frame(risk_train3 = 0))  # baseline hazard
+
+# 4. Score de risque pour le patient
+risk_patient3 <- predict(gbm_model, newdata = patient_2, n.trees = gbm_model$n.trees, type = "link")
+
+# 5. Fonction de survie pour le patient : S(t | X) = S0(t)^exp(risk)
+surv_patient3 <- base_surv3$surv^exp(risk_patient3)
+
+# 6. Survie au-delà de 12 ans (144 mois)
+time_idx <- which.min(abs(base_surv3$time - 144))
+surv_12y <- surv_patient2[time_idx]
+surv_12y
+
+```
+
+```{r}
+# Temps déjà vécu depuis le diagnostic (7 ans = 84 mois)
+t0 <- 84
+
+# Durée supplémentaire souhaitée (5 ans = 60 mois)
+delta <- 60
+
+# Temps final
+t_final <- t0 + delta
+
+# Indices correspondants dans base_surv$time
+idx_t0 <- which.min(abs(base_surv2$time - t0))
+idx_tfinal <- which.min(abs(base_surv2$time - t_final))
+
+# Probabilité de survie conditionnelle : S(t_final | t0) = S(t_final)^exp(risk) / S(t0)^exp(risk)
+surv_cond <- (base_surv2$surv[idx_tfinal]^exp(risk_patient2)) / 
+             (base_surv2$surv[idx_t0]^exp(risk_patient2))
+
+surv_cond
+
+```
+
+
+```{r}
+# Temps déjà vécu depuis le diagnostic (7 ans = 84 mois)
+t0 <- 84
+
+# Durée supplémentaire souhaitée (5 ans = 60 mois)
+delta <- 60
+
+# Temps final
+t_final <- t0 + delta
+
+# Indices correspondants dans base_surv$time
+idx_t0 <- which.min(abs(base_surv2$time - t0))
+idx_tfinal <- which.min(abs(base_surv2$time - t_final))
+
+# Probabilité de survie conditionnelle : S(t_final | t0) = S(t_final)^exp(risk) / S(t0)^exp(risk)
+surv_cond <- (base_surv3$surv[idx_tfinal]^exp(risk_patient3)) / 
+             (base_surv3$surv[idx_t0]^exp(risk_patient3))
+
+surv_cond
+
+```
+
+
