@@ -1,0 +1,705 @@
+---
+title: "Breast Cancer fr"
+author: "Eliko Sarah"
+date: "2025-11-23"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+fontsize: 11pt
+geometry: margin=2.5cm
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r,results='hide'}
+library(naniar)
+library(mice)
+library(ggplot2)
+library(dplyr)
+library(FSA)
+library(ggfortify)
+library(survival)
+library(survminer)
+library(caret)
+library(splines)
+library(glmnet)
+library(randomForestSRC) # Pour Random Forest sur survie
+library(riskRegression)
+```
+
+
+# Etude du jeu de données 
+
+```{r}
+df$`Study ID` <- as.factor(df$`Study ID`)
+df$`Patient ID`<- as.factor(df$`Patient ID`)
+df$`Sample ID` <-  as.factor(df$`Sample ID`)
+df$`Type of Breast Surgery` <-as.factor(df$`Type of Breast Surgery`)
+df$`Cancer Type` <- as.factor(df$`Cancer Type`)
+df$`Cancer Type Detailed` <- as.factor(df$`Cancer Type Detailed`)
+df$Cellularity <- as.factor(df$Cellularity)
+df$Chemotherapy <- as.factor(df$Chemotherapy)
+df$`Pam50 + Claudin-low subtype` <- as.factor(df$`Pam50 + Claudin-low subtype`)
+df$Cohort <- as.factor(df$Cohort)
+df$`ER status measured by IHC` <- as.factor(df$`ER status measured by IHC` )
+df$`HER2 Status` <- as.factor(df$`HER2 Status`)
+df$`Neoplasm Histologic Grade` <- as.factor(df$`Neoplasm Histologic Grade`)
+df$`HER2 status measured by SNP6`<- as.factor(df$`HER2 status measured by SNP6`)
+df$`HER2 Status`<- as.factor(df$`HER2 Status`)
+df$`Tumor Other Histologic Subtype` <- as.factor(df$`Tumor Other Histologic Subtype`)
+df$`Hormone Therapy` <- as.factor(df$`Hormone Therapy`)
+df$`Inferred Menopausal State` <- as.factor(df$`Inferred Menopausal State`)
+df$`Integrative Cluster` <- as.factor(df$`Integrative Cluster`)
+df$`Primary Tumor Laterality` <- as.factor(df$`Primary Tumor Laterality`)
+df$`Oncotree Code` <- as.factor(df$`Oncotree Code`)
+df$`PR Status` <- as.factor(df$`PR Status`)
+df$`Radio Therapy` <- as.factor(df$`Radio Therapy`)
+df$`Sample ID` <- as.factor(df$`Sample ID`)
+df$Sex <- as.factor(df$Sex)
+df$`3-Gene classifier subtype`<- as.factor(df$`3-Gene classifier subtype`)
+df$`Tumor Stage` <- as.factor(df$`Tumor Stage`)
+df$`Patient's Vital Status` <- as.factor(df$`Patient's Vital Status`)
+df$`ER Status` <- as.factor(df$`ER Status`)
+df$`Sample Type` <- as.factor(df$`Sample Type`)
+df$`Patient's Vital Status`  <- as.factor(df$`Patient's Vital Status`)
+
+```
+
+
+```{r}
+names(df) <- gsub(" ", "_", names(df))
+
+df$Overall_Survival_Status <- as.factor(df$Overall_Survival_Status)
+df$Relapse_Free_Status<- as.factor(df$Relapse_Free_Status)
+```
+
+```{r,results='hide'}
+summary(df)
+```
+
+
+## Analyse descriptive
+
+\section{Analyse des variables}
+
+Pour mieux comprendre le jeu de données, nous avons examiné les variables cliniques et génomiques des patientes. L'étude est exclusivement féminine, ce qui assure l'uniformité des analyses. Le tableau ci-dessous présente les variables principales et leur utilité dans le contexte de l'analyse de survie.
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{|p{5cm}|p{10cm}|}
+\hline
+\textbf{Variable} & \textbf{Description / Utilité} \\
+\hline
+Study ID & Identifiant de l’étude (utile si plusieurs études combinées) \\
+Patient ID & Identifiant unique du patient (pour fusionner ou suivre les données) \\
+Sample ID & Identifiant de l’échantillon (utile si plusieurs échantillons par patient) \\
+Cohort & Groupe de patients (ex: METABRIC, METABRIC2, MicMa) \\
+Number of Samples Per Patient & Nombre d’échantillons par patient, utile pour éviter la corrélation entre échantillons \\
+Age at Diagnosis & Âge au moment du diagnostic, variable continue importante pour les modèles de survie \\
+Sex & Habituellement féminin, vérifie l’uniformité du jeu de données \\
+Inferred Menopausal State & État ménopausique estimé, facteur de risque potentiel \\
+Type of Breast Surgery & Type d’opération (mastectomie, tumorectomie…) \\
+Chemotherapy & Si le patient a reçu une chimiothérapie (Oui/Non) \\
+Hormone Therapy & Thérapie hormonale reçue (Oui/Non) \\
+Radio Therapy & Radiothérapie reçue (Oui/Non) \\
+Tumor Size & Taille de la tumeur (variable continue) \\
+Tumor Stage & Stade TNM du cancer (I, II, III, IV) \\
+Lymph nodes examined positive & Nombre de ganglions lymphatiques affectés \\
+Neoplasm Histologic Grade & Grade histologique (1-3), mesure de l’agressivité \\
+Tumor Other Histologic Subtype & Sous-type histologique spécifique \\
+Overall Survival (Months) & Temps jusqu’au décès ou fin de suivi (en mois) \\
+Overall Survival Status & Statut censoring (0 = vivant/censuré, 1 = décès) \\
+Relapse Free Status (Months) & Temps jusqu’à récidive (en mois) \\
+Relapse Free Status & Statut censoring pour récidive (0 = sans récidive, 1 = récidive) \\
+\hline
+\end{tabular}
+\caption{Présentation des variables principales du jeu de données}
+\label{tab:variables}
+\end{table}
+
+
+```{r}
+summary(df$Sex)
+```
+
+L’ensemble de la cohorte est composé exclusivement de femmes, bien que le cancer du sein puisse également affecter les hommes.
+
+```{r}
+summary(df$Age_at_Diagnosis)
+```
+
+```{r}
+# Créer des catégories d'âge
+df$Age_group <- cut(
+  df$Age_at_Diagnosis,
+  breaks = c(0, 40, 50, 60, 70, 80, Inf),
+  labels = c("<40", "40-49", "50-59", "60-69", "70-79", "80+"),
+  right = FALSE
+)
+
+# Statistiques de l'âge (calculées sur l'âge exact, pas sur les catégories)
+age_moy <- mean(df$Age_at_Diagnosis, na.rm = TRUE)
+age_sd  <- sd(df$Age_at_Diagnosis, na.rm = TRUE)
+age_med <- median(df$Age_at_Diagnosis, na.rm = TRUE)
+
+# Calcul des pourcentages
+age_pct <- df %>%
+  filter(!is.na(Age_group)) %>%
+  count(Age_group) %>%
+  mutate(pct = round(n / sum(n) * 100, 1))
+
+# Graphique en %
+ggplot(age_pct, aes(x = Age_group, y = pct)) +
+  geom_col(fill = "#4C72B0", color = "white", width = 0.75) +
+  geom_text(aes(label = paste0(pct, "%")),
+            vjust = -0.5,
+            size = 4,
+            fontface = "bold") +
+  labs(
+    title = "Répartition de l'âge au diagnostic",
+    subtitle = sprintf("Moyenne : %.0f ans",
+                       age_moy, age_sd, age_med),
+    x = "Catégorie d'âge",
+    y = "Pourcentage (%)"
+  ) +
+  ylim(0, max(age_pct$pct) + 5) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", size = 18, hjust = 0.5),
+    plot.subtitle = element_text(size = 12, hjust = 0.5, color = "grey30"),
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(color = "grey20")
+  )
+```
+
+
+L'âge au diagnostic du cancer du sein se concentre entre 50 et 69 ans : cette tranche regroupe 71 % des patientes. L'âge moyen au diagnostic est de 60 ans, ce qui confirme que la maladie est le plus souvent découverte chez des femmes d'âge mûr. 
+Les âges extrêmes restent minoritaires : 7 % des patientes ont moins de 40 ans au diagnostic et 6 % ont 80 ans ou plus.
+
+
+```{r}
+summary(df$Inferred_Menopausal_State)
+prop.table(summary(df$Inferred_Menopausal_State)) * 100
+```
+
+
+```{r}
+# 1. Répartition du statut ménopausique 
+table(df$Inferred_Menopausal_State, useNA = "ifany")
+
+# 2. Tableau croisé : catégorie d'âge x statut ménopausique
+tab <- table(df$Age_group, df$Inferred_Menopausal_State)
+tab                                         # effectifs
+
+
+# 4. Âge exact selon le statut ménopausique
+df %>%
+  filter(!is.na(Inferred_Menopausal_State)) %>%
+  group_by(Inferred_Menopausal_State) %>%
+  summarise(n = n(),
+            moyenne = round(mean(Age_at_Diagnosis, na.rm = TRUE)),
+            ecart_type = round(sd(Age_at_Diagnosis, na.rm = TRUE)),
+            mediane = round(median(Age_at_Diagnosis, na.rm = TRUE)),
+            min = round(min(Age_at_Diagnosis, na.rm = TRUE)),
+            max = round(max(Age_at_Diagnosis, na.rm = TRUE)))
+
+ggplot(filter(df, !is.na(Inferred_Menopausal_State)),
+       aes(x = Inferred_Menopausal_State, y = Age_at_Diagnosis, fill = Inferred_Menopausal_State)) +
+  geom_boxplot(width = 0.5, show.legend = FALSE) +
+  scale_fill_manual(values = c("#4C72B0", "#DD8452")) +
+  labs(title = "Âge au diagnostic selon le statut ménopausique",
+       x = NULL, y = "Âge au diagnostic (ans)") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 18, hjust = 0.5))
+```
+
+La variable Inferred_Menopausal_State indique le statut ménopausique des patientes. Elle est manquante pour 529 patientes, soit 21 % de l'échantillon. Parmi l'ensemble des patientes, 62 % sont classées ménopausées (post-ménopause), avec un âge moyen au diagnostic de 66 ans, contre 43 ans pour les patientes non ménopausées (pré-ménopause).
+
+Le croisement avec l'âge montre une séparation parfaite : toutes les patientes de moins de 50 ans sont classées non ménopausées, et toutes celles de 50 ans ou plus ménopausées. 
+
+
+```{r}
+summary(df$Cancer_Type_Detailed)
+```
+
+
+```{r}
+ggplot(df, aes(x = Cancer_Type_Detailed)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_text(
+    aes(y = after_stat(count / sum(count) * 100),
+        label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+    stat = "count",
+    vjust = -0.5,
+    size = 3.5,
+    fontface = "bold"
+  ) +
+  labs(
+    title = "Répartition des types de cancer",
+    x = "Type de cancer",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +   # marge en haut pour les étiquettes
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+
+La majorité des patientes (74 %) présentent un carcinome canalaire infiltrant (Breast Invasive Ductal Carcinoma), qui est le type histologique de cancer du sein le plus fréquent. Les autres types sont nettement moins représentés.
+
+
+Traitement : 
+
+```{r}
+summary(df$Type_of_Breast_Surgery)
+```
+
+```{r}
+ggplot(df, aes(x = Type_of_Breast_Surgery)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_text(
+    aes(y = after_stat(count / sum(count) * 100),
+        label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+    stat = "count",
+    vjust = -0.5,
+    size = 3.5,
+    fontface = "bold"
+  ) +
+  labs(
+    title = "Répartition des types de chirurgie",
+    x = "Type de chirurgie",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+
+La variable Type_of_Breast_Surgery indique le type de chirurgie réalisé. La mastectomie, c'est-à-dire l'ablation totale du sein, est l'intervention la plus fréquente (47 % des patientes). 31 % des patientes ont bénéficié d'une chirurgie conservatrice (tumorectomie), qui retire la tumeur avec une marge de tissu sain tout en préservant le sein. Parmi les patientes dont le type de chirurgie est connu, la mastectomie concerne donc environ 60 % des cas.
+
+L'information est manquante pour 22 % des patientes. Des explications restent possibles (absence de chirurgie, traitement non chirurgical, information non enregistrée), mais les données ne permettent pas de trancher.
+
+
+```{r}
+summary(df$Chemotherapy)
+```
+
+
+```{r}
+ggplot(df, aes(x = Chemotherapy)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_text(
+    aes(y = after_stat(count / sum(count) * 100),
+        label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+    stat = "count",
+    vjust = -0.5,
+    size = 3.5,
+    fontface = "bold"
+  ) +
+  labs(
+    title = "Répartition de la chimiothérapie",
+    x = "Chimiothérapie",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal()
+```
+
+```{r}
+croiser <- function(data, var_groupe, var_remplissage, titre, axe_x) {
+  d <- data %>%
+    filter(!is.na(.data[[var_groupe]]), !is.na(.data[[var_remplissage]]))
+
+  # Tableau croisé : effectifs et % en ligne (répartition dans chaque groupe)
+  tab <- table(d[[var_groupe]], d[[var_remplissage]])
+  print(tab)
+  print(round(prop.table(tab, margin = 1) * 100))
+
+  # Graphique : barres empilées à 100 % dans chaque groupe
+  pct <- d %>%
+    count(.data[[var_groupe]], .data[[var_remplissage]]) %>%
+    group_by(.data[[var_groupe]]) %>%
+    mutate(pct = round(n / sum(n) * 100))
+  names(pct)[1:2] <- c("groupe", "remplissage")
+
+  ggplot(pct, aes(x = groupe, y = pct, fill = remplissage)) +
+    geom_col(color = "white", width = 0.75) +
+    geom_text(aes(label = ifelse(pct >= 5, paste0(pct, "%"), "")),
+              position = position_stack(vjust = 0.5),
+              color = "white", fontface = "bold", size = 3.5) +
+    labs(title = titre, x = axe_x, y = "Pourcentage (%)", fill = var_remplissage) +
+    theme_minimal(base_size = 13) +
+    theme(plot.title = element_text(face = "bold", hjust = 0.5))
+}
+
+# Chimiothérapie selon le type de chirurgie
+croiser(df, "Type_of_Breast_Surgery", "Chemotherapy",
+        "Chimiothérapie selon le type de chirurgie", "Type de chirurgie")
+
+# Chimiothérapie selon le type de cancer
+croiser(df, "Cancer_Type_Detailed", "Chemotherapy",
+        "Chimiothérapie selon le type de cancer", "Type de cancer") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+La chimiothérapie est l'un des traitements du cancer du sein. Dans notre étude, 16 % des patientes en ont reçu une, 62 % n'en ont pas reçu, et l'information est manquante pour 21 % d'entre elles. Parmi les patientes dont le statut est connu, la proportion de chimiothérapie est donc d'environ 21 %.
+
+Croisée avec le type de chirurgie, la proportion de patientes traitées par chimiothérapie est assez proche entre les deux groupes : 18 % chez les patientes ayant eu une chirurgie conservatrice, contre 22 % chez celles ayant eu une mastectomie. Le recours à la chimiothérapie semble donc peu dépendre du type de chirurgie.
+
+Croisée avec le type de cancer, la proportion de chimiothérapie atteint 24 % pour le carcinome canalaire infiltrant, le type le plus représenté dans l'étude, soit un peu plus que dans l'ensemble des patientes renseignées.
+
+
+```{r}
+summary(df$Radio_Therapy)
+```
+
+
+```{r}
+ggplot(df, aes(x = Radio_Therapy)) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_text(
+    aes(y = after_stat(count / sum(count) * 100),
+        label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+    stat = "count",
+    vjust = -0.5,
+    size = 3.5,
+    fontface = "bold"
+  ) +
+  labs(
+    title = "Répartition de la radiothérapie",
+    x = "Radiothérapie",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal()
+```
+
+
+
+```{r}
+croiser(df, "Type_of_Breast_Surgery", "Radio_Therapy",
+        "Radiothérapie selon le type de chirurgie", "Type de chirurgie")
+
+croiser(df, "Cancer_Type_Detailed", "Radio_Therapy",
+        "Radiothérapie selon le type de cancer", "Type de cancer") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+Concernant la radiothérapie, 47 % des patientes en ont bénéficié, 32 % n'en ont pas reçu, et l'information est manquante pour 21 % d'entre elles. Parmi les patientes dont le statut est connu, la radiothérapie concerne donc environ 60 % des cas : c'est un traitement plus fréquent que la chimiothérapie (environ 21 %).
+
+Pour le carcinome canalaire infiltrant, type de cancer le plus représenté, 61 % des patientes ont reçu une radiothérapie, une proportion très proche de celle de l'ensemble des patientes renseignées.
+
+```{r}
+summary(df$Hormone_Therapy)
+```
+
+
+```{r}
+ggplot(df, aes(x = Hormone_Therapy)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "steelblue", color = "white") +
+  geom_text(aes(y = after_stat(count / sum(count) * 100),
+                label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+            stat = "count", vjust = -0.5, size = 3.5, fontface = "bold") +
+  labs(title = "Répartition de l'hormonothérapie",
+       x = "Hormonothérapie", y = "Pourcentage (%)") +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal()
+
+```
+
+
+```{r}
+# Croisement avec le type de chirurgie
+croiser(df, "Type_of_Breast_Surgery", "Hormone_Therapy",
+        "Hormonothérapie selon le type de chirurgie", "Type de chirurgie")
+
+# Croisement avec le type de cancer
+croiser(df, "Cancer_Type_Detailed", "Hormone_Therapy",
+        "Hormonothérapie selon le type de cancer", "Type de cancer") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+Concernant l'hormonothérapie, 48 % des patientes en ont bénéficié, 30 % n'en ont pas reçu, et l'information est manquante pour 22 % d'entre elles. Parmi les patientes dont le statut est connu, l'hormonothérapie concerne donc environ 62 % des cas.
+
+Pour le carcinome canalaire infiltrant, type de cancer le plus représenté, 61 % des patientes ont reçu une hormonothérapie, une proportion très proche de celle de l'ensemble des patientes renseignées. Le recours à l'hormonothérapie semble donc peu dépendre du type histologique : il dépend avant tout du caractère hormonosensible de la tumeur, c'est-à-dire de la présence de récepteurs aux œstrogènes.
+
+
+```{r}
+ggplot(df, aes(x = factor(Tumor_Stage))) +
+  geom_bar(
+    aes(y = after_stat(count / sum(count) * 100)),
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_text(
+    aes(y = after_stat(count / sum(count) * 100),
+        label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+    stat = "count",
+    vjust = -0.5,
+    size = 3.5,
+    fontface = "bold"
+  ) +
+  labs(
+    title = "Répartition du stade tumoral",
+    x = "Stade tumoral",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal()
+
+```
+
+
+```{r}
+summary(df$Tumor_Stage)
+```
+
+
+```{r}
+df$Tumor_Stage <- factor(df$Tumor_Stage)   # si ce n'est pas déjà fait
+
+traitements <- c(Chemotherapy           = "Chimiothérapie",
+                 Radio_Therapy          = "Radiothérapie",
+                 Hormone_Therapy        = "Hormonothérapie",
+                 Type_of_Breast_Surgery = "Type de chirurgie")
+
+for (v in names(traitements)) {
+  print(croiser(df, "Tumor_Stage", v,
+                paste(traitements[[v]], "selon le stade tumoral"),
+                "Stade tumoral"))
+}
+```
+
+En ce qui concerne le stade de la tumeur 39% sont au stade 2 29%
+sont en valeur manquante et 25% sont au stade 1.
+
+```{r}
+# Créer des intervalles pour la taille de la tumeur (en mm)
+breaks <- seq(0, max(df$Tumor_Size, na.rm = TRUE) + 10, by = 10)
+
+df$Tumor_Size_group <- cut(
+  df$Tumor_Size,
+  breaks = breaks,
+  right = FALSE
+)
+
+# Graphique en pourcentage
+ggplot(df, aes(x = Tumor_Size_group)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "steelblue", color = "white") +
+  geom_text(aes(y = after_stat(count / sum(count) * 100),
+                label = after_stat(ifelse(count / sum(count) * 100 >= 1,
+                                          paste0(round(count / sum(count) * 100), "%"), ""))),
+            stat = "count", vjust = -0.5, size = 3, fontface = "bold") +
+  labs(
+    title = "Distribution de la taille des tumeurs",
+    x = "Taille de la tumeur (mm)",
+    y = "Pourcentage (%)"
+  ) +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+
+```{r}
+summary(df$Tumor_Size)
+```
+
+
+```{r}
+summary(df$`Patient's_Vital_Status`)
+```
+
+
+```{r}
+ggplot(df, aes(x = `Patient's_Vital_Status`)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)),
+           fill = "steelblue", color = "white") +
+  geom_text(aes(y = after_stat(count / sum(count) * 100),
+                label = after_stat(paste0(round(count / sum(count) * 100), "%"))),
+            stat = "count", vjust = -0.5, size = 3.5, fontface = "bold") +
+  labs(title = "Statut vital des patientes",
+       x = "Statut vital",
+       y = "Pourcentage (%)") +
+  scale_y_continuous(labels = function(x) paste0(round(x), "%"),
+                     expand = expansion(mult = c(0, 0.1))) +
+  theme_minimal()
+```
+
+On remarque que 26% des atientes sont mort pour cause de la maladie et 20% qui sont deceder pour d'autre cause et 33% qui sont en vie a la fin de cette etude. 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Profil des patientes
+
+Âge au diagnostic.
+L'âge au diagnostic se concentre entre 50 et 69 ans, tranche qui regroupe 71 % des patientes. L'âge moyen est de 60 ans, ce qui est cohérent avec l'augmentation connue de l'incidence du cancer du sein avec l'âge. Les âges extrêmes restent minoritaires : 7 % des patientes ont moins de 40 ans et 6 % ont 80 ans ou plus. Ces deux groupes méritent une attention particulière, car les cancers des femmes jeunes sont souvent plus agressifs, tandis que les patientes les plus âgées ont un risque plus élevé de décès lié à d'autres causes ; leurs faibles effectifs rendront toutefois les comparaisons moins précises.
+
+Le statut ménopausique fourni dans les données est inféré à partir de l'âge : toutes les patientes de moins de 50 ans sont classées non ménopausées, et toutes les autres ménopausées. Cette variable n'apportant pas d'information supplémentaire, nous ne la retenons pas dans les modèles.
+
+Type de cancer. 
+La majorité des patientes (74 %) présentent un carcinome canalaire infiltrant, le type histologique le plus fréquent du cancer du sein, qui représente 70 à 80 % des cancers du sein invasifs dans la littérature. Notre cohorte est donc représentative sur ce point. Le type histologique est toutefois considéré comme un facteur pronostique limité : la survie dépend davantage du grade, de la taille de la tumeur, de l'atteinte ganglionnaire et des statuts hormonaux et HER2.
+
+
+Dans notre jeu de données, plusieurs types de traitements du cancer du sein sont représentés.
+Ils appartiennent principalement à deux catégories : les traitements médicaux et les traitements chirurgicaux.
+
+Les traitements
+
+Plusieurs types de traitements du cancer du sein sont représentés dans notre jeu de données. Ils appartiennent à deux catégories : les traitements chirurgicaux et les traitements médicaux.
+
+Traitements chirurgicaux
+
+Chirurgie conservatrice (breast conserving surgery) : elle retire la tumeur avec une marge de tissu sain, en conservant le reste du sein. Elle concerne 31 % des patientes.
+Mastectomie (mastectomy) : ablation complète du sein, choisie notamment lorsque la tumeur est trop volumineuse, multifocale, ou lorsque la conservation du sein n'est pas possible. Elle concerne 47 % des patientes.
+
+Le type de chirurgie n'est pas renseigné pour 22 % des patientes.
+
+Traitements médicaux
+
+Chimiothérapie : traitement systémique, qui utilise des médicaments pour détruire les cellules cancéreuses dans tout l'organisme. Elle est surtout utilisée lorsque la tumeur est agressive ou présente un risque élevé de récidive. 16 % des patientes en ont reçu une, 62 % non (21 % de données manquantes).
+Radiothérapie : traitement local, qui utilise des rayonnements pour détruire les cellules cancéreuses dans une zone précise. Contrairement à la chimiothérapie, elle n'agit que sur la région traitée. 47 % des patientes en ont reçu une, 32 % non (21 % de données manquantes).
+Hormonothérapie : elle s'adresse aux tumeurs qui expriment des récepteurs hormonaux (ER+ ou PR+), et bloque l'action des hormones afin de limiter la croissance tumorale. 48 % des patientes en ont reçu une, 30 % non (22 % de données manquantes).
+
+
+Dans notre cohorte, la proportion de patientes ayant reçu une radiothérapie est quasiment équivalente à celle n’ayant pas reçu ce traitement. Pour la chimiothérapie, plus de la moitié des patientes ont suivi ce traitement, tandis que pour la thérapie hormonale, la proportion de patientes traitées est similaire à celle des non-traitées.
+On peut se demander s’il existe un lien de dépendance entre ces traitements. Le test du chi‑deux montre qu’il existe une association significative pour les trois types de traitement.
+Par ailleurs, lorsqu’on examine le lien entre la thérapie hormonale et les variables génétiques, on observe une dépendance notable avec la plupart des récepteurs hormonaux, à l’exception de HER2_status_measured_by_SNP6, pour laquelle aucune association significative n’est détectée.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
