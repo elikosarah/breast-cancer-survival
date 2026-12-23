@@ -35,6 +35,17 @@ library(riskRegression)
 # Etude du jeu de données 
 
 ```{r}
+df <- read.delim(
+  file = "/Users/eliko/M2_survie/brca_metabric_clinical_data.tsv",
+  header = TRUE,
+  sep = "\t",
+  quote = "",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+```
+
+```{r}
 df$`Study ID` <- as.factor(df$`Study ID`)
 df$`Patient ID`<- as.factor(df$`Patient ID`)
 df$`Sample ID` <-  as.factor(df$`Sample ID`)
@@ -577,7 +588,7 @@ On remarque que 26% des atientes sont mort pour cause de la maladie et 20% qui s
 
 
 
-
+Les données manquantes ne sont pas dispersées : 528 patientes (21 %) n'ont aucune information clinique ni de suivi, y compris la durée de survie. Ces échantillons, présents dans le fichier cBioPortal sans données cliniques associées, ne peuvent pas être utilisés pour l'analyse de survie, qui portera donc sur 1 981 patientes. Les pourcentages calculés sur les patientes renseignées sont ainsi les plus représentatifs de la cohorte analysée.
 
 
 

@@ -1,0 +1,244 @@
+---
+title: "survie"
+output: html_document
+date: "2026-12-22"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r,results='hide'}
+library(naniar)
+library(mice)
+library(ggplot2)
+library(dplyr)
+library(FSA)
+library(ggfortify)
+library(survival)
+library(survminer)
+library(caret)
+library(splines)
+library(glmnet)
+library(randomForestSRC) # Pour Random Forest sur survie
+library(riskRegression)
+library(survival)
+library(knitr)
+```
+
+## Données manquantes
+
+```{r}
+# Visualiser les valeurs manquantes
+vis_miss(df)   
+
+```
+
+
+```{r donnees-manquantes-chargement}
+df <- read.delim("brca_metabric_clinical_data.tsv", check.names = FALSE,
+                 na.strings = c("", "NA"), stringsAsFactors = TRUE)
+names(df) <- gsub(" ", "_", names(df))
+```
+
+### Exclusion des patientes sans données cliniques
+
+```{r donnees-manquantes-exclusion}
+vis_miss(df) +
+  labs(title = "Valeurs manquantes avant exclusion")
+
+sans_suivi <- is.na(df$Overall_Survival_Status) | is.na(df$`Overall_Survival_(Months)`)
+sum(sans_suivi)
+
+df <- df[!sans_suivi, ]
+nrow(df)
+```
+
+La matrice des valeurs manquantes montre un bloc de `r sum(sans_suivi)` patientes (`r round(100 * mean(sans_suivi))` %) pour lesquelles toutes les données cliniques sont absentes : âge, traitements, statut vital et durée de survie. Ces échantillons, présents dans le fichier cBioPortal sans dossier clinique associé, ne peuvent pas être utilisés dans une analyse de survie. **La durée et le statut de survie ne doivent pas être imputés** : ce serait inventer la variable que l'on cherche à modéliser. Ces patientes sont donc exclues, et l'analyse porte sur `r nrow(df)` patientes.
+
+### Valeurs manquantes restantes
+
+```{r donnees-manquantes-restantes}
+manquants <- data.frame(variable = names(df),
+                        n = colSums(is.na(df)),
+                        pct = round(100 * colMeans(is.na(df)), 1),
+                        row.names = NULL) %>%
+  filter(n > 0) %>%
+  arrange(desc(n))
+
+kable(manquants, col.names = c("Variable", "Manquants (n)", "Manquants (%)"),
+      caption = "Valeurs manquantes après exclusion")
+
+vis_miss(df) +
+  labs(title = "Valeurs manquantes après exclusion")
+```
+
+Après exclusion, les valeurs manquantes sont peu nombreuses, à l'exception du **stade tumoral**. Pour ne pas perdre les patientes concernées, nous utilisons l'**imputation multiple**.
+
+### Préparation des variables
+
+```{r donnees-manquantes-preparation}
+df_imp <- df %>%
+  mutate(
+    # Variables de survie (jamais imputées)
+    os_time    = `Overall_Survival_(Months)`,
+    os_event   = as.integer(Overall_Survival_Status == "1:DECEASED"),
+    rfs_time   = `Relapse_Free_Status_(Months)`,
+    rfs_event  = as.integer(Relapse_Free_Status == "1:Recurred"),
+    # Variables numériques qui sont en réalité des catégories
+    Neoplasm_Histologic_Grade = factor(Neoplasm_Histologic_Grade),
+    Tumor_Stage = factor(Tumor_Stage),
+    Cohort = factor(Cohort)
+  ) %>%
+  # Une patiente sans statut de récidive : elle ne peut pas être analysée pour la survie sans rechute
+  filter(!is.na(rfs_event)) %>%
+  select(
+    os_time, os_event, rfs_time, rfs_event,
+    Age_at_Diagnosis, Cohort,
+    Type_of_Breast_Surgery, Chemotherapy, Radio_Therapy, Hormone_Therapy,
+    Cancer_Type_Detailed, Cellularity, Neoplasm_Histologic_Grade, Tumor_Stage,
+    Tumor_Size, Lymph_nodes_examined_positive, Nottingham_prognostic_index,
+    ER_Status, PR_Status, HER2_Status, `Pam50_+_Claudin-low_subtype`,
+    Integrative_Cluster, Mutation_Count
+  )
+
+# Noms syntaxiques, nécessaires pour mice
+names(df_imp) <- make.names(names(df_imp))
+```
+
+Plusieurs variables sont écartées avant l'imputation : les identifiants et les variables constantes, qui n'apportent aucune information, ainsi que le statut ménopausique, entièrement déterminé par l'âge. Les catégories des variables sont conservées telles quelles.
+
+### Imputation multiple
+
+Le mécanisme des valeurs manquantes est supposé **MAR** (*Missing At Random*) : la probabilité qu'une valeur manque peut dépendre des autres variables observées, mais pas de la valeur manquante elle-même. Cette hypothèse ne peut pas être vérifiée à partir des données ; elle est jugée plausible ici, car les manques restants concernent surtout le stade tumoral, dont l'information est en grande partie portée par des variables observées (taille, ganglions, grade).
+
+L'imputation multiple consiste à :
+
+1. créer plusieurs jeux de données complets, en remplaçant chaque valeur manquante par une valeur tirée d'un modèle de prédiction ;
+2. analyser chaque jeu séparément ;
+3. combiner les résultats avec les **règles de Rubin**, ce qui intègre l'incertitude liée aux valeurs manquantes.
+
+Pour des données de survie, le modèle d'imputation doit tenir compte de l'événement. Suivant White et Royston (2009), nous utilisons comme prédicteurs l'**indicateur de décès** et l'**estimateur de Nelson-Aalen du risque cumulé**, plutôt que la durée de survie elle-même. Les variables de survie ne sont jamais imputées.
+
+```{r donnees-manquantes-imputation, results="hide"}
+# Risque cumulé de Nelson-Aalen pour la survie globale
+df_imp$os_hazard <- nelsonaalen(df_imp, os_time, os_event)
+
+# Méthodes : choix automatique selon le type de variable
+# (pmm pour les numériques, logreg pour les binaires, polyreg pour les catégorielles)
+meth <- make.method(df_imp)
+
+# Prédicteurs : toutes les variables, sauf les durées de survie (remplacées par le risque cumulé)
+pred <- make.predictorMatrix(df_imp)
+pred[, c("os_time", "rfs_time")] <- 0
+
+# Nombre d'imputations : environ le pourcentage de patientes incomplètes (règle de White, 2011)
+m <- 20
+
+imp <- mice(df_imp, m = m, method = meth, predictorMatrix = pred,
+            maxit = 10, seed = 123)
+```
+
+```{r donnees-manquantes-controle, fig.height=6}
+# Convergence : les courbes des différentes imputations doivent se mélanger, sans tendance
+plot(imp, c("Tumor_Stage", "Tumor_Size", "Neoplasm_Histologic_Grade"))
+
+# Distribution des valeurs imputées (rouge) comparée aux valeurs observées (bleu)
+densityplot(imp, ~ Tumor_Size + Lymph_nodes_examined_positive + Mutation_Count)
+```
+
+Les deux graphiques servent à contrôler l'imputation. Les courbes de convergence doivent se mélanger sans tendance d'une itération à l'autre, et les distributions des valeurs imputées doivent rester proches de celles des valeurs observées.
+
+
+
+## Fonction de survie
+
+
+```{r survie-km}
+KM_fit <- survfit(Surv(os_time, os_event) ~ 1, data = df_imp)
+
+KM_fit                                        # médiane de survie et son intervalle de confiance
+summary(KM_fit, times = c(60, 120, 180))      # survie à 5, 10 et 15 ans
+
+autoplot(KM_fit) +
+  labs(title = "Survie globale (Kaplan-Meier)",
+       x = "Temps (mois)", y = "Probabilité de survie")
+```
+## Survie selon les traitements et le type de cancer
+
+```{r km-fonction}
+
+
+km_groupe <- function(variable, titre, data = df_imp) {
+  formule <- as.formula(paste("Surv(os_time, os_event) ~", variable))
+  fit <- surv_fit(formule, data = data)
+
+  # Courbes de Kaplan-Meier, avec la p-valeur du log-rank et le nombre de patientes à risque
+  print(ggsurvplot(fit, data = data,
+                   pval = TRUE, risk.table = TRUE,
+                   xscale = 12, break.time.by = 24,
+                   xlab = "Temps (années)", ylab = "Probabilité de survie",
+                   title = titre, legend.title = "",
+                   legend.labs = levels(droplevels(factor(data[[variable]]))),
+                   ggtheme = theme_minimal()))
+
+  # Test du log-rank global
+  print(survdiff(formule, data = data))
+
+  # Comparaisons deux à deux, p-valeurs ajustées (Benjamini-Hochberg), si plus de deux groupes
+  if (nlevels(droplevels(factor(data[[variable]]))) > 2) {
+    print(pairwise_survdiff(formule, data = data, p.adjust.method = "BH"))
+  }
+}
+```
+
+```{r km-traitements, fig.height=6}
+km_groupe("Chemotherapy",           "Survie selon la chimiothérapie")
+km_groupe("Radio_Therapy",          "Survie selon la radiothérapie")
+km_groupe("Hormone_Therapy",        "Survie selon l'hormonothérapie")
+km_groupe("Type_of_Breast_Surgery", "Survie selon le type de chirurgie")
+```
+
+```{r km-type-cancer, fig.height=7}
+km_groupe("Cancer_Type_Detailed", "Survie selon le type de cancer")
+```
+
+
+
+```{r km-classes}
+# Classes pour les variables continues
+df_imp <- df_imp %>%
+  mutate(
+    Age_classe = cut(Age_at_Diagnosis, breaks = c(0, 40, 50, 70, Inf), right = FALSE,
+                     labels = c("< 40 ans", "40-49 ans", "50-69 ans", ">= 70 ans")),
+    Ganglions_classe = cut(Lymph_nodes_examined_positive, breaks = c(-Inf, 0, 3, Inf),
+                           labels = c("0", "1-3", ">= 4")),
+    Taille_classe = cut(Tumor_Size, breaks = c(0, 20, 50, Inf),
+                        labels = c("<= 20 mm (T1)", "20-50 mm (T2)", "> 50 mm (T3)")),
+    # Seuils cliniques de l'indice de Nottingham : bon, intermédiaire, mauvais pronostic
+    NPI_classe = cut(Nottingham_prognostic_index, breaks = c(-Inf, 3.4, 5.4, Inf),
+                     labels = c("Bon (<= 3,4)", "Intermédiaire", "Mauvais (> 5,4)"))
+  )
+```
+
+```{r km-pronostic, fig.height=6}
+variables_km <- c(
+  Age_classe                   = "Survie selon l'âge au diagnostic",
+  Neoplasm_Histologic_Grade    = "Survie selon le grade histologique",
+  Tumor_Stage                  = "Survie selon le stade tumoral",
+  Taille_classe                = "Survie selon la taille de la tumeur",
+  Ganglions_classe             = "Survie selon le nombre de ganglions envahis",
+  NPI_classe                   = "Survie selon l'indice de Nottingham",
+  ER_Status                    = "Survie selon le statut des récepteurs aux œstrogènes",
+  PR_Status                    = "Survie selon le statut des récepteurs à la progestérone",
+  HER2_Status                  = "Survie selon le statut HER2",
+  Pam50_._Claudin.low_subtype  = "Survie selon le sous-type moléculaire PAM50",
+  Integrative_Cluster          = "Survie selon l'Integrative Cluster",
+  Cellularity                  = "Survie selon la cellularité"
+)
+
+for (v in names(variables_km)) km_groupe(v, variables_km[[v]])
+```
+
+
+
